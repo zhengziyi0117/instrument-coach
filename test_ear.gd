@@ -6,14 +6,14 @@ var inst: Node3D
 var ear
 var rng := RandomNumberGenerator.new()
 var bank := {}
-var mic := false ## 模拟笔记本麦克风：180 Hz 以下很快就没了
+var mic := false ## 模拟笔记本麦克风听不插电的贝斯：180 Hz 以下很快就没了，声音也轻
 
 
 func _init() -> void:
 	run.call_deferred()
 
 
-## 二阶高通
+## 二阶高通，再调轻
 func thin(x: PackedFloat32Array) -> void:
 	var w := TAU * 180.0 / 48000.0
 	var q := sin(w) / sqrt(2.0)
@@ -27,7 +27,7 @@ func thin(x: PackedFloat32Array) -> void:
 		x1 = x[i]
 		y2 = y1
 		y1 = y
-		x[i] = y
+		x[i] = y * 0.15
 
 
 func one(frets: Array, before: Array) -> Dictionary:
@@ -50,11 +50,11 @@ func one(frets: Array, before: Array) -> Dictionary:
 			x[o + i] += s[i] * (1.0 if t < till else 0.15 * exp(-(t - till) * 6.0))
 	add.call(before, 0.12, 0.8, 0.5)
 	add.call(frets, 0.62, 1.0, 9.0)
-	if mic:
-		thin(x)
 	var noise := rng.randf_range(0.0008, 0.004)
 	for i in x.size():
 		x[i] += rng.randf_range(-noise, noise)
+	if mic:
+		thin(x)
 	for i in range(0, x.size(), 800):
 		ear.feed(x.slice(i, i + 800))
 	ear.struck.disconnect(cb)
@@ -169,10 +169,10 @@ func run() -> void:
 			var x := PackedFloat32Array()
 			x.resize(9600)
 			x.append_array(ear.render(fr, false, 1.0, 0.0, fr.map(func(_f): return d)))
-			if inst.deep:
-				thin(x)
 			for k in x.size():
 				x[k] += rng.randf_range(-0.002, 0.002)
+			if inst.deep:
+				thin(x)
 			var got: Array = tune.call(x)
 			if got.is_empty() or got.any(func(m): return absf((m - inst.open[i]) * 100.0 - d) > 10.0):
 				off_key += 1

@@ -207,7 +207,10 @@ func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 			var side := maxf(mag[k - 1], mag[k + 1]) / mag[k]
 			lines.append([mag[k], (k + (2.0 * side - 1.0) / (side + 1.0) * (1 if mag[k + 1] > mag[k - 1] else -1)) * r / N]) # 汉宁窗下的精确公式，上面的抛物线会差几个音分
 	tops.sort()
-	out["pure"] = tops.slice(-16 if inst.deep else -8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
+	var strong: float = tops.slice(-16 if inst.deep else -8).reduce(func(a, b): return a + b, 0.0)
+	out["pure"] = strong / maxf(all, 1e-12)
+	if inst.deep: # 低音的力气分散在一串泛音上，只看最响的一条会嫌它太轻
+		out["top"] = sqrt(strong)
 	out["lines"] = lines # 每个尖峰的 [强度, 频率]，低音乐器靠它
 	return out
 
@@ -450,7 +453,11 @@ func steady(r: float) -> Dictionary:
 ## 最近一段声音的单音音高（YIN；低音乐器看泛音，YIN 又慢又要基音）
 func listen_one(r: float) -> Dictionary:
 	if inst.deep:
-		var c := comb(peaks(_ring.slice(-N), r).lines) if _ring.size() >= N and level >= 0.22 else {like = 0.0}
+		if _ring.size() < N or level < 0.05: # 不插电的贝斯比尤克里里轻得多，门槛放低
+			return {}
+		var c := comb(peaks(_ring.slice(-N), r).lines)
+		if _track and absf(c.midi - _track[-1][1] - 12.0) < 0.5: # 余音里单数泛音先没了，会听成高八度
+			c.midi -= 12.0
 		return c if c.like > 0.6 else {}
 	var lo := int(r / (hz(inst.open.max()) * 1.6))
 	var hi := int(r / (hz(inst.open.min()) * 0.573))
