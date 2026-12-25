@@ -357,7 +357,7 @@ func guess(pk: Dictionary) -> String:
 			if p is String or p > inst.open.max() + 7:
 				continue
 			var v: float = minf(pk[p], 0.6)
-			s += v if p in want else (0.0 if p - 12 in want else -v)
+			s += v if p in want else (0.0 if OVER.any(func(h): return p - h in want) else -v)
 		for p in want:
 			if pk.get(p, 0.0) < 0.05:
 				s -= 0.3
