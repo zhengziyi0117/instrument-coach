@@ -53,6 +53,10 @@ static func hz(midi: float) -> float:
 	return 440.0 * pow(2.0, (midi - 69.0) / 12.0)
 
 
+static func midi(f: float) -> float:
+	return 69.0 + 12.0 * log(f / 440.0) / log(2.0)
+
+
 func _process(delta: float) -> void:
 	if not offline:
 		step(delta)
@@ -117,7 +121,8 @@ func feed(x: PackedFloat32Array) -> void:
 			_prev = _ring[i]
 			e += _hp * _hp
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
+		var up: bool = leap(from + block) if inst.deep else _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5
+		if up and e > _quiet * 3.0 and _done - _last > r * (0.2 if inst.deep else 0.13):
 			_last = _done
 			_hits.append(_done - block)
 		_env.append(e)
@@ -136,7 +141,7 @@ func feed(x: PackedFloat32Array) -> void:
 		var a := s + int(r * SKIP)
 		if a >= 0:
 			var now := peaks(_ring.slice(a, a + N), r)
-			if now.pure >= PURE: # 说话、咳嗽、敲桌子不算
+			if now.pure >= PURE + (0.05 if inst.deep else 0.0): # 说话、咳嗽、敲桌子不算
 				_string = at
 				struck.emit({peaks = now, before = before, ago = (_clock - at) / r + LATENCY})
 	if want_tuner:
@@ -146,12 +151,32 @@ func feed(x: PackedFloat32Array) -> void:
 var _done := 0
 var _hp := 0.0
 var _prev := 0.0
+var _bars := [] ## 低音乐器用：最近 80 毫秒的小频谱
+
+
+## 低音响得久，新弹的盖不过旧的，看总响度看不出来：分开看每个频率，和刚才 80 毫秒里的最低点比，跳起来多少
+func leap(to: int) -> bool:
+	if to < 1024:
+		return false
+	var now := spectrum(half(_ring.slice(to - 1024, to)))
+	var new := 0.0
+	var old := 0.0
+	for k in range(12, 172): # 140 到 2000 Hz
+		var low := now[k]
+		for b in _bars:
+			low = minf(low, b[k])
+		new += now[k] - low
+		old += low
+	_bars.append(now)
+	if _bars.size() > 8:
+		_bars.pop_front()
+	return new > old * 1.3
 
 
 ## 频谱里的尖峰 → {MIDI 半音: 强度}，最强的为 1。不在半音附近的不要。
-## pure：最强 8 个尖峰占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
+## pure：最强 8 个尖峰（低音泛音密，16 个）占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
 func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
-	var mag := spectrum(x)
+	var mag := spectrum(half(x) if inst.deep else x)
 	var out := {}
 	var top := 0.0
 	var low: int = inst.low if inst.low else inst.open.min() - 5
@@ -164,7 +189,7 @@ func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 			var b := mag[k]
 			var c := mag[k + 1]
 			var f := (k + 0.5 * (a - c) / (a - 2.0 * b + c)) * r / N
-			var m := 69.0 + 12.0 * log(f / 440.0) / log(2.0)
+			var m := midi(f)
 			var p := roundi(m)
 			if absf(m - p) < 0.45:
 				out[p] = maxf(out.get(p, 0.0), b)
@@ -173,17 +198,30 @@ func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 		out[p] /= maxf(top, 1e-9)
 	out["top"] = top
 	var tops := []
+	var lines := []
 	var all := 0.0
-	for k in range(maxi(1, int(hz(low) * 0.765 / r * N)), int(2500.0 / r * N)):
+	for k in range(maxi(1, int((110.0 if inst.deep else hz(low) * 0.765) / r * N)), int(2500.0 / r * N)):
 		all += mag[k] * mag[k]
 		if mag[k] > mag[k - 1] and mag[k] >= mag[k + 1]:
 			tops.append(mag[k - 1] * mag[k - 1] + mag[k] * mag[k] + mag[k + 1] * mag[k + 1])
+			var side := maxf(mag[k - 1], mag[k + 1]) / mag[k]
+			lines.append([mag[k], (k + (2.0 * side - 1.0) / (side + 1.0) * (1 if mag[k + 1] > mag[k - 1] else -1)) * r / N]) # 汉宁窗下的精确公式，上面的抛物线会差几个音分
 	tops.sort()
-	out["pure"] = tops.slice(-8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
+	out["pure"] = tops.slice(-16 if inst.deep else -8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
+	out["lines"] = lines # 每个尖峰的 [强度, 频率]，低音乐器靠它
 	return out
 
 
-## 加窗 FFT，返回幅度谱
+## 两点并一点。频谱每格还是那么宽，只是高的那一半没了（低音用不着），省一半时间
+static func half(x: PackedFloat32Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(x.size() / 2)
+	for i in out.size():
+		out[i] = (x[i * 2] + x[i * 2 + 1]) * 0.5
+	return out
+
+
+## 加窗 FFT，返回幅度谱。x 的长度是 2 的幂，不超过 N
 func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 	if _cos.is_empty():
 		_cos.resize(N / 2)
@@ -194,23 +232,24 @@ func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 			_sin[i] = -sin(TAU * i / N)
 		for i in N:
 			_win[i] = 0.5 - 0.5 * cos(TAU * i / N)
+	var n := x.size()
 	var re := PackedFloat32Array()
 	var im := PackedFloat32Array()
-	re.resize(N)
-	im.resize(N)
+	re.resize(n)
+	im.resize(n)
 	var j := 0
-	for i in N:
-		re[j] = x[i] * _win[i]
-		var bit := N >> 1
+	for i in n:
+		re[j] = x[i] * _win[i * (N / n)]
+		var bit := n >> 1
 		while bit and j & bit:
 			j ^= bit
 			bit >>= 1
 		j |= bit
 	var size := 2
-	while size <= N:
+	while size <= n:
 		var half := size >> 1
 		var hop := N / size
-		for s in range(0, N, size):
+		for s in range(0, n, size):
 			for k in half:
 				var c := _cos[k * hop]
 				var d := _sin[k * hop]
@@ -224,9 +263,9 @@ func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 				im[u] += ti
 		size <<= 1
 	var out := PackedFloat32Array()
-	out.resize(N / 2)
-	for i in N / 2:
-		out[i] = sqrt(re[i] * re[i] + im[i] * im[i]) * 4.0 / N
+	out.resize(n / 2)
+	for i in n / 2:
+		out[i] = sqrt(re[i] * re[i] + im[i] * im[i]) * 4.0 / n
 	return out
 
 
@@ -278,11 +317,21 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	return out
 
 
-## 单音：看拨弦前后新冒出来的最强的音
 func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 	var i := 0
 	while frets[i] < 0:
 		i += 1
+	var want: int = inst.open[i] + frets[i]
+	var got := heard_low(hit, want) if inst.deep else heard_note(hit, want)
+	var ok := got == want
+	var f: int = got - inst.open[i]
+	var st := frets.map(func(_f): return {state = "off", fret = -1})
+	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
+	return {ok = ok, strings = st, heard = "" if ok else inst.where(got)}
+
+
+## 拨弦前后新冒出来的最强的音。want 够响就算它
+func heard_note(hit: Dictionary, want: int) -> int:
 	var pk: Dictionary = hit.peaks
 	var old: Dictionary = hit.before
 	var fresh := {}
@@ -295,20 +344,68 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 		if v > 0.0:
 			fresh[p] = v
 			top = maxf(top, v)
-	var want: int = inst.open[i] + frets[i]
-	var st := frets.map(func(_f): return {state = "off", fret = -1})
-	var ok: bool = fresh.get(want, 0.0) > top * 0.35
+	if fresh.get(want, 0.0) > top * 0.35:
+		return want
 	var got := want
-	if not ok:
-		for p in fresh:
-			if fresh[p] == top:
-				got = p
-		if fresh.get(got - 12, 0.0) > top * 0.12: # 八度泛音有时比基音还响
-			got -= 12
-		ok = got == want
-	var f: int = got - inst.open[i]
-	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
-	return {ok = ok, strings = st, heard = "" if ok else inst.where(got)}
+	for p in fresh:
+		if fresh[p] == top:
+			got = p
+	return got - 12 if fresh.get(got - 12, 0.0) > top * 0.12 else got # 八度泛音有时比基音还响
+
+
+## 低音乐器：基音麦克风收不到，把拨弦前就在响的扣掉，剩下的尖峰一起猜
+func heard_low(hit: Dictionary, want: int) -> int:
+	var lines := []
+	for l in hit.peaks.lines:
+		var v: float = l[0]
+		for o in hit.before.get("lines", []):
+			if absf(o[1] - l[1]) < 7.0:
+				v = maxf(l[0] * 0.1, v - o[0] * 0.75)
+		lines.append([v, l[1]])
+	return roundi(comb(lines, want).midi)
+
+
+## 只看泛音猜音高：哪个音的整数倍最对得上这些尖峰。返回 {like 有多像 0..1, midi 带小数}
+func comb(lines: Array, want := -1) -> Dictionary:
+	lines = lines.filter(func(l): return l[1] < 900.0)
+	lines.sort_custom(func(a, b): return a[0] > b[0])
+	lines = lines.slice(0, 12).filter(func(l): return l[0] > lines[0][0] * 0.05)
+	var best := {like = 0.0, midi = 0.0}
+	for l in lines.slice(0, 6):
+		for h in range(1, 13): # 假设它是第 h 个泛音
+			var m := midi(l[1] / h)
+			if m > inst.open.min() - 7 and m < inst.open.max() + inst.top_fret + 1:
+				var c := fit(lines, l[1] / h)
+				if c.like > best.like:
+					best = c
+	if want >= 0: # 要弹的那个也差不多像，就信它（会拿不准的只有高低八度）
+		var c := fit(lines, hz(want + best.midi - roundf(best.midi)))
+		if c.like > best.like - 0.1:
+			return c
+	return best
+
+
+## 基音是 f0 的话，这些尖峰有多少对得上；该有却没有的泛音要扣分，不然低八度的音什么都对得上
+func fit(lines: Array, f0: float) -> Dictionary:
+	var has := {}
+	var good := 0.0
+	var all := 0.0
+	var num := 0.0
+	var den := 0.0
+	for l in lines:
+		var w := sqrt(l[0])
+		var h := roundi(l[1] / f0)
+		all += w
+		if h > 0 and absf(l[1] - h * f0) < 1.2 + l[1] * 0.008:
+			has[h] = true
+			good += w
+			num += w * l[1] / h / h
+			den += w / h
+	if has.is_empty():
+		return {like = 0.0, midi = 0.0}
+	var due := range(ceili(130.0 / f0), has.keys().max() + 1) # 130 Hz 以下收不到不算缺
+	var miss := due.filter(func(h): return not has.has(h)).size()
+	return {like = good / all - 0.5 * miss / maxi(1, due.size()), midi = midi(num / den)}
 
 
 ## 听起来最像哪个和弦
@@ -350,8 +447,11 @@ func steady(r: float) -> Dictionary:
 	return {midi = m[m.size() / 2]}
 
 
-## 最近一段声音的单音音高（YIN）
+## 最近一段声音的单音音高（YIN；低音乐器看泛音，YIN 又慢又要基音）
 func listen_one(r: float) -> Dictionary:
+	if inst.deep:
+		var c := comb(peaks(_ring.slice(-N), r).lines) if _ring.size() >= N and level >= 0.22 else {like = 0.0}
+		return c if c.like > 0.6 else {}
 	var lo := int(r / (hz(inst.open.max()) * 1.6))
 	var hi := int(r / (hz(inst.open.min()) * 0.573))
 	if _ring.size() < hi + 1120 or level < 0.22:
@@ -373,7 +473,7 @@ func listen_one(r: float) -> Dictionary:
 			var a := d[t - 2]
 			var c := d[t]
 			var lag := t - 1 + 0.5 * (a - c) / maxf(a - 2.0 * d[t - 1] + c, 1e-9)
-			return {midi = 69.0 + 12.0 * log(r / lag / 440.0) / log(2.0)}
+			return {midi = midi(r / lag)}
 	return {}
 
 

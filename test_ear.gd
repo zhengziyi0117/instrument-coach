@@ -6,10 +6,28 @@ var inst: Node3D
 var ear
 var rng := RandomNumberGenerator.new()
 var bank := {}
+var mic := false ## 模拟笔记本麦克风：180 Hz 以下很快就没了
 
 
 func _init() -> void:
 	run.call_deferred()
+
+
+## 二阶高通
+func thin(x: PackedFloat32Array) -> void:
+	var w := TAU * 180.0 / 48000.0
+	var q := sin(w) / sqrt(2.0)
+	var x1 := 0.0
+	var x2 := 0.0
+	var y1 := 0.0
+	var y2 := 0.0
+	for i in x.size():
+		var y := ((1.0 + cos(w)) / 2.0 * (x[i] - 2.0 * x1 + x2) + 2.0 * cos(w) * y1 - (1.0 - q) * y2) / (1.0 + q)
+		x2 = x1
+		x1 = x[i]
+		y2 = y1
+		y1 = y
+		x[i] = y
 
 
 func one(frets: Array, before: Array) -> Dictionary:
@@ -32,6 +50,8 @@ func one(frets: Array, before: Array) -> Dictionary:
 			x[o + i] += s[i] * (1.0 if t < till else 0.15 * exp(-(t - till) * 6.0))
 	add.call(before, 0.12, 0.8, 0.5)
 	add.call(frets, 0.62, 1.0, 9.0)
+	if mic:
+		thin(x)
 	var noise := rng.randf_range(0.0008, 0.004)
 	for i in x.size():
 		x[i] += rng.randf_range(-noise, noise)
@@ -91,7 +111,8 @@ func run() -> void:
 			var h := one(inst.find(o).frets, prev)
 			if h.has("peaks"):
 				tally.call("other", not ear.judge(h, fr).ok)
-	for rep in 24: # 单音
+	for rep in (48 if inst.deep else 24): # 单音。低音乐器后一半当成笔记本麦克风听到的
+		mic = rep >= 24
 		var n0: int = inst.open.size()
 		var s := rng.randi() % n0
 		var f := 0 if inst.keyed else rng.randi() % 6
@@ -148,6 +169,8 @@ func run() -> void:
 			var x := PackedFloat32Array()
 			x.resize(9600)
 			x.append_array(ear.render(fr, false, 1.0, 0.0, fr.map(func(_f): return d)))
+			if inst.deep:
+				thin(x)
 			for k in x.size():
 				x[k] += rng.randf_range(-0.002, 0.002)
 			var got: Array = tune.call(x)
@@ -174,5 +197,5 @@ func run() -> void:
 		print("%-14s %d/%d" % [label[k], n[k][0], n[k][1]])
 	for m in misses.slice(0, 10):
 		print("  ", m)
-	var bad := misses.size()
+	var bad: int = misses.size() + n.onset[1] - n.onset[0]
 	quit(0 if bad <= 4 and quiet_ok and (off_key == 0 or not inst.tunable) and said.size() <= 6 and ghost[0] <= 24 else 1) # 不过滤时 40 个字全会误触发
