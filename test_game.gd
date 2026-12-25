@@ -170,7 +170,7 @@ func details() -> void:
 	main.read_file("没有这张图.png")
 	while "正在认图" in main.tell.text:
 		await process_frame
-	ok("打不开的图说得清楚", "没认出和弦" in main.tell.text, main.tell.text)
+	ok("打不开的图说得清楚", ("没认出和弦" if OS.get_name() == "macOS" else "只能在 Mac 上用") in main.tell.text, main.tell.text) # 打包时在 Linux 上自检
 	main.go(main.IMPORT)
 	main.box.text = "e|-0-----0-|\nB|-1---1---|\nG|-0-0-----|\nD|-2-------|\nA|-3-------|\nE|---------|"
 	main.start_import()
