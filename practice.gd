@@ -100,6 +100,8 @@ func heard(hit: Dictionary) -> void:
 		return
 	var e: Dictionary = song.events[k]
 	var j: Dictionary = ear.judge(hit, e.frets)
+	if not inst.is_single(e.frets): # 慢慢扫过去会听成两三下，后面的不算
+		_hush = maxf(_hush, _clock + 0.25)
 	stats.tries += 1
 	var name: String = inst.label(e)
 	if not stats.chords.has(name):
@@ -145,6 +147,8 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 		for i in lamps.size():
 			if j.strings[i].state == "weak":
 				out.tip = ("%s没怎么响，再用点力" if inst.keyed else "%s有点闷，看看是不是被旁边的手指碰到了") % inst.names[i]
+		if j.also:
+			out.tip = "不过%s也响了，这里只弹一个键" % j.also
 		if out.tip == "" and idx + 1 < song.events.size() and not follow:
 			var next: Dictionary = song.events[idx + 1]
 			var name: String = inst.label(next)
@@ -152,7 +156,10 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 			out.tip = ("下一个" if next.frets != e.frets else "继续弹") + ("：" if name in way else " %s：" % name) + way
 		return out
 	var out := {text = "再试一次", tip = "", col = BAD}
-	if j.heard and j.heard != e.name:
+	if j.also:
+		out.text = "多碰到%s了" % j.also
+		out.tip = inst.how(e)
+	elif j.heard and j.heard != e.name:
 		out.text = "听起来像 %s，这里要弹 %s" % [j.heard, inst.label(e)]
 		out.tip = inst.how(e)
 	else:

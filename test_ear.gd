@@ -30,6 +30,9 @@ func one(frets: Array, before: Array) -> Dictionary:
 		for i in mini(s.size(), x.size() - o):
 			var t := i / 48000.0
 			x[o + i] += s[i] * (1.0 if t < till else 0.15 * exp(-(t - till) * 6.0))
+	if inst.sustain: # 只有再弹到的键会停，别的一直响着
+		add.call(range(frets.size()).map(func(i): return before[i] if frets[i] < 0 else -1), 0.12, 0.8, 9.0)
+		before = range(frets.size()).map(func(i): return before[i] if frets[i] >= 0 else -1)
 	add.call(before, 0.12, 0.8, 0.5)
 	add.call(frets, 0.62, 1.0, 9.0)
 	var noise := rng.randf_range(0.0008, 0.004)
@@ -49,7 +52,7 @@ func run() -> void:
 	ear.offline = true
 	ear.use(inst)
 	var names := ["C", "F", "G7", "Am", "G", "Em", "Dm", "D", "A", "A7", "D7", "E7", "Bb", "C7", "Cmaj7", "Bm"].filter(func(c): return not inst.find(c).is_empty() and not inst.is_single(inst.find(c).frets))
-	var n := {good = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], other = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0]}
+	var n := {good = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], more = [0, 0], other = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0]}
 	var tally := func(k: String, ok: bool) -> void:
 		n[k][1] += 1
 		n[k][0] += int(ok)
@@ -86,6 +89,13 @@ func run() -> void:
 			h = one(bad, prev)
 			if h.has("peaks"):
 				tally.call("slip", not ear.judge(h, fr).ok)
+		var next: int = fr.rfind(0) + 1
+		if inst.keyed and next < fr.size(): # 多碰了旁边的键
+			var more := fr.duplicate()
+			more[next] = 0
+			var h := one(more, prev)
+			if h.has("peaks"):
+				tally.call("more", ear.judge(h, fr).also == inst.names[next])
 		var o: String = names[rng.randi() % names.size()]
 		if inst.find(o).frets != inst.find(name).frets:
 			var h := one(inst.find(o).frets, prev)
@@ -169,9 +179,10 @@ func run() -> void:
 			talk[w * 12000 + i] = v * 0.06 * pow(sin(PI * i / 12000.0), 2.0)
 	var said: Array = tune.call(talk)
 	print(inst.title + "  调音测偏 %d/%d  说话时调音器误读 %d 帧，误当拨弦 %d 次" % [off_key, inst.open.size() * 2, said.size(), ghost[0]])
-	var label := {good = "弹对了判对", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", other = "弹成别的和弦能发现", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
+	var label := {good = "弹对了判对", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", more = "多碰一个键说得出是哪个", other = "弹成别的和弦能发现", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
 	for k in label:
-		print("%-14s %d/%d" % [label[k], n[k][0], n[k][1]])
+		if n[k][1]:
+			print("%-14s %d/%d" % [label[k], n[k][0], n[k][1]])
 	for m in misses.slice(0, 10):
 		print("  ", m)
 	var bad := misses.size()

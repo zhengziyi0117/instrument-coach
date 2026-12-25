@@ -24,7 +24,7 @@ func _init() -> void:
 	names = range(17).map(func(i): return ("中间" if i == 8 else ("左边" if i < 8 else "右边")) + "「%s」" % tones[i])
 	fingers = ["", "左手拇指", "右手拇指"]
 	home = [60, 88]
-	settle = 0.3 # 相邻几个音打架，声音会忽大忽小
+	sustain = true
 	high = 89 # 再往上全是铁片的杂音，不是琴键
 	var hz := [85.92, 82.90, 79.02, 75.99, 71.99, 68.93, 64.95, 62.00, 59.95, 63.98, 67.02, 71.00, 73.95, 76.97, 80.96, 83.89, 87.77] # 音高是实测的
 	sounds = range(17).map(func(i): return ["res://assets/kalimba/%03d.wav" % open[i], hz[i]])

@@ -117,7 +117,8 @@ func feed(x: PackedFloat32Array) -> void:
 			_prev = _ring[i]
 			e += _hp * _hp
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * (0.13 if e > _env.max() * 1.3 else inst.settle):
+		# 一直响着的几个音会互相打架、忽大忽小，得超过刚才最响的时候才算又弹了一下
+		if _env.size() >= 8 and e > (_env.max() * 1.3 if inst.sustain else _env.min() * 2.0) + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
 			_last = _done
 			_hits.append(_done - block)
 		_env.append(e)
@@ -233,17 +234,18 @@ func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 # ---------- 判定 ----------
 
 ## 对照应该按的品格，逐根弦给结论。frets 里 -1 表示这根弦不弹。
-## 返回 {ok, strings: [{state, fret}], heard}；state："good" 对 / "open" 没按实，响的是空弦 / "wrong" 按错格 / "weak" 没怎么响 / "off" 不用弹
+## 返回 {ok, strings: [{state, fret}], heard 听起来像什么, also 多碰了哪个键}；state："good" 对 / "open" 没按实，响的是空弦 / "wrong" 按错格 / "weak" 没怎么响 / "off" 不用弹
 func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	if inst.is_single(frets):
 		return judge_note(hit, frets)
-	var pk: Dictionary = hit.peaks
+	var pk: Dictionary = fresh(hit) if inst.sustain else hit.peaks
 	var want: Array = inst.pitches(frets)
 	var st := []
 	var open: Array = inst.open
 	for i in open.size():
 		st.append({state = "off" if frets[i] < 0 else "good", fret = frets[i]})
 	var extra := []
+	var also := "" # 该响的都响了，还多碰了哪个键
 	for p in pk:
 		if p is String or pk[p] < 0.16 or p > open.max() + 15:
 			continue
@@ -261,20 +263,41 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 				far = 0
 				break
 			var f: int = p - open[i]
-			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
+			if frets[i] < 0 or st[i].state != "good" or absi(f - frets[i]) >= far:
+				continue
+			if pk.get(want[i], 0.0) < 0.045 if inst.keyed else f >= 0 and absi(f - frets[i]) <= 3: # 键响了就是按对了，只有没响的才会是按偏
 				best = i
 				far = absi(f - frets[i])
 		if best >= 0:
 			var f: int = p - open[best]
 			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f}
+		elif inst.keyed and not also and p in open:
+			also = inst.where(p)
 	for i in open.size():
 		if st[i].state == "good" and pk.get(want[i], 0.0) < 0.045:
 			st[i].state = "weak"
 	var bad := st.filter(func(s): return s.state in ["open", "wrong"]).size()
 	var weak := st.filter(func(s): return s.state == "weak").size()
-	var out := {ok = bad == 0 and extra.is_empty() and weak <= (0 if inst.keyed else 1), strings = st, heard = ""} # 扫弦难免有一根闷，键没响就是漏按了
-	if bad >= 2 or bad == 0 and extra: # 没有多出来的音，只是没响全，不是别的和弦
+	var out := {ok = bad == 0 and extra.is_empty() and weak <= (0 if inst.keyed else 1), strings = st, heard = "", also = "" if bad + weak else also} # 扫弦难免有一根闷，键没响就是漏按了
+	if bad >= 2 or bad == 0 and extra and not out.also: # 没有多出来的音，只是没响全，不是别的和弦
 		out.heard = guess(pk)
+	return out
+
+
+## 这一下新冒出来的音 → 强度，最强的为 1。之前就在响的会衰减，扣掉它剩下的部分
+func fresh(hit: Dictionary) -> Dictionary:
+	var out := {}
+	var top := 0.0
+	for p in hit.peaks:
+		if p is String:
+			continue
+		var v: float = hit.peaks[p] * hit.peaks.top - hit.before.get(p, 0.0) * hit.before.get("top", 0.0) * 0.8
+		if v > 0.0:
+			out[p] = v
+			top = maxf(top, v)
+	for p in out:
+		out[p] /= top
+	out["top"] = top
 	return out
 
 
@@ -283,32 +306,25 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 	var i := 0
 	while frets[i] < 0:
 		i += 1
-	var pk: Dictionary = hit.peaks
-	var old: Dictionary = hit.before
-	var fresh := {}
-	var top := 0.0
-	for p in pk:
-		if p is String:
-			continue
-		# 之前就在响的音会衰减，扣掉它剩下的部分
-		var v: float = pk[p] * pk.top - old.get(p, 0.0) * old.get("top", 0.0) * 0.75
-		if v > 0.0:
-			fresh[p] = v
-			top = maxf(top, v)
+	var new := fresh(hit)
 	var want: int = inst.open[i] + frets[i]
 	var st := frets.map(func(_f): return {state = "off", fret = -1})
-	var ok: bool = fresh.get(want, 0.0) > top * 0.35
+	var ok: bool = new.get(want, 0.0) > 0.35 or hit.peaks.get(want, 0.0) == 1.0 and new.top < hit.peaks.top * 0.1 # 后一种是同一个音还响着，又轻轻弹了一下
 	var got := want
 	if not ok:
-		for p in fresh:
-			if fresh[p] == top:
+		for p in new:
+			if not p is String and new[p] == 1.0:
 				got = p
-		if fresh.get(got - 12, 0.0) > top * 0.12: # 八度泛音有时比基音还响
+		if new.get(got - 12, 0.0) > 0.12: # 八度泛音有时比基音还响
 			got -= 12
 		ok = got == want
 	var f: int = got - inst.open[i]
 	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
-	return {ok = ok, strings = st, heard = "" if ok else inst.where(got)}
+	var also := "" # 音对了，可是把别的键也碰响了
+	for p in new:
+		if ok and inst.keyed and new[p] > 0.5 and p in inst.open and not want in [p, p - 12, p - 19, p - 24]:
+			also = inst.where(p)
+	return {ok = ok, strings = st, heard = "" if ok else inst.where(got), also = also}
 
 
 ## 听起来最像哪个和弦

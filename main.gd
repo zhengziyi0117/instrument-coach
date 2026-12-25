@@ -655,7 +655,7 @@ func draw_tuner() -> void:
 		var x := c.x + k * 55.0
 		paint.draw_line(Vector2(x, c.y - (18 if k else 34)), Vector2(x, c.y), Color(INK, 0.4 if k else 0.9), 3.0)
 	var live: bool = _heard and _clock - _heard.at < 1.2
-	var words := "一次只弹一个音，让它响着" if ear.use_mic else "点下面的按钮听标准音"
+	var words := "一次只弹一个音，" + ("还在响的先用手捂住" if inst.sustain else "让它响着") if ear.use_mic else "点下面的按钮听标准音"
 	var col := INK
 	if live:
 		var ok: bool = absf(_heard.off) < NEAR
