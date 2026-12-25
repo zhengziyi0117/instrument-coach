@@ -113,7 +113,7 @@ func heard(hit: Dictionary) -> void:
 		if s.state != "off":
 			inst.shine(i, GOOD if s.state == "good" else (SOSO if s.state == "weak" else BAD))
 		if s.state in ["open", "wrong"] and (e.frets[i] > 0 or inst.keyed):
-			var key := "%s 的 %s" % [name, inst.names[i]]
+			var key: String = "%s 的 %s" % [name, inst.names[i]] if e.name else name
 			stats.slips[key] = stats.slips.get(key, 0) + 1
 	_flash = 1.0
 	if j.ok:
