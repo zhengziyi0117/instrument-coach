@@ -272,8 +272,8 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 			st[i].state = "weak"
 	var bad := st.filter(func(s): return s.state in ["open", "wrong"]).size()
 	var weak := st.filter(func(s): return s.state == "weak").size()
-	var out := {ok = bad == 0 and extra.is_empty() and weak <= 1, strings = st, heard = ""}
-	if bad >= 2 or (not out.ok and bad == 0):
+	var out := {ok = bad == 0 and extra.is_empty() and weak <= (0 if inst.keyed else 1), strings = st, heard = ""} # 扫弦难免有一根闷，键没响就是漏按了
+	if bad >= 2 or bad == 0 and extra: # 没有多出来的音，只是没响全，不是别的和弦
 		out.heard = guess(pk)
 	return out
 

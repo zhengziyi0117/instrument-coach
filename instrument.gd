@@ -179,10 +179,12 @@ func how(e: Dictionary) -> String:
 
 ## 弹错了怎么说。s 是 ear.judge 给第 i 位的结论，返回 [哪里不对, 怎么改]；说不出具体的返回空
 func slip(e: Dictionary, i: int, s: Dictionary) -> Array:
+	if keyed and s.state == "weak":
+		return ["%s没响" % names[i], "几个键要一起响，漏了的那个再用点力"]
 	if not s.state in ["open", "wrong"]:
 		return []
 	if keyed:
-		return ["%s没按准，按到%s的键了" % [names[i], "右边（高）" if s.fret > 0 else "左边（低）"], "先看准发亮的键，再下手"]
+		return ["%s没按准，按到%s了" % [names[i], where(open[i] + s.fret)], "先看准发亮的键，再下手"]
 	if s.state == "open":
 		return ["%s没按实，响的是空弦" % names[i], "%s立起来，用指尖压紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if e.frets[i] == 0:
@@ -247,7 +249,7 @@ func pluck(i: int, fret: int, vel := 0.6) -> void:
 	sound("s%d" % i, wav(pick(i)), ratio(i, fret), linear_to_db(vel) - 5.0)
 
 
-## 从低到高依次拨响
+## 按位的顺序依次拨响
 func strum(frets: Array) -> void:
 	for i in open.size():
 		if frets[i] >= 0:
