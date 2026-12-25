@@ -22,7 +22,7 @@ func _init() -> void:
 	legato = true
 	open = range(48, 85)
 	tones = open.map(func(p): return ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][p % 12])
-	names = open.map(func(p): return "中央 C" if p == 60 else tones[p - 48] + str(p / 12 - 1))
+	names = open.map(where)
 	fingers = ["", "拇指", "食指", "中指", "无名指", "小指"] # 钢琴的指法从拇指数起
 	sounds = [[48, 48.01], [52, 51.95], [56, 55.98], [60, 59.97], [62, 61.95], [64, 63.99], [66, 65.97], [68, 67.97], [70, 69.99], [72, 71.94], [76, 75.98], [80, 80.0], [84, 83.98]] \
 		.map(func(s): return ["res://assets/piano/%03d.wav" % s[0], s[1]]) # 音高是实测的
@@ -44,7 +44,12 @@ func chords() -> Array:
 	return Array("C Cm C7 Cmaj7 D Dm D7 Dm7 Eb E Em E7 Em7 F Fm F7 Fmaj7 F#m G Gm G7 Gmaj7 A Am A7 Am7 Bb B Bm B7".split(" "))
 
 
-## 右手在中央 C 附近弹：原位、转位里挑离 C–G 这个手位最近的，差不多就用原位，好记
+## 真钢琴有 88 个键，弹到这 37 个外面也叫得出名字
+func where(p: int) -> String:
+	return "中央 C" if p == 60 else tones[p % 12] + str(p / 12 - 1)
+
+
+## 右手在中央 C 附近弹：原位、转位里挑离 C–G 这个手位最近的，差不多就用原位，好记。尽量不低过 A3，再低基音弱，听不准
 func shape(root: int, kind: Array) -> Dictionary:
 	var n := kind.size()
 	var best := []
@@ -52,7 +57,7 @@ func shape(root: int, kind: Array) -> Dictionary:
 	for k in n: # 从第几个音往上叠
 		for low_c in [48, 60]:
 			var ps := range(k, k + n).map(func(j): return low_c + root + kind[j % n] + j / n * 12)
-			var v: int = absi(ps[0] - 60) + absi(ps[-1] - 67) - (0 if k else 5)
+			var v: int = absi(ps[0] - 60) + absi(ps[-1] - 67) + maxi(0, 57 - ps[0]) - (0 if k else 5)
 			if v < cost:
 				cost = v
 				best = ps
@@ -158,8 +163,8 @@ func key(i: int) -> void:
 			if s < 0:
 				side.reverse()
 			line.append_array(side)
-	var top := [[0.0, -0.008], [0.0, 0.001], [0.0014, BH - 0.0014], [0.0020, BH - 0.0004], [0.0030, BH]] if b else [[0.0, -0.021], [0.0, -0.0016], [0.0, -0.0008], [0.0002, -0.0002], [0.0008, 0.0]]
-	loft(soft(line), top, m, hinge).position.y = -PIVOT
+	var top := [[0.0, -0.008], [0.0, 0.001], [0.0012, BH - 0.0014], [0.0015, BH - 0.0004], [0.0022, BH]] if b else [[0.0, -0.021], [0.0, -0.0016], [0.0, -0.0008], [0.0002, -0.0002], [0.0008, 0.0]]
+	loft(soft(line, 2.3 if b else 1.0), top, m, hinge).position.y = -PIVOT
 	var tag := Label3D.new()
 	tag.text = tones[i] if b else names[i].replace(" ", "")
 	tag.font_size = 96
@@ -180,7 +185,7 @@ func build() -> void:
 	var dark := mat(Color(0.002, 0.002, 0.002), 1.0)
 	dark.metallic_specular = 0.0
 	var steel := mat(Color(0.82, 0.80, 0.74), 0.28, 1.0)
-	var koa := wood("body.jpg", Color(0.80, 0.56, 0.38), 0.34, 0.6)
+	var koa := wood("body.jpg", Color(0.80, 0.56, 0.38), 0.5, 0.1)
 	var h := 11 * W + 0.001 # 键盘半宽
 	slab([-h - 0.004, -0.017, h + 0.004, 0.260], 2, [[0.002, -0.062], [0.0, -0.060], [0.0, -0.035]], shell) # 底
 	slab([-h, -0.0175, h, -0.0022], 2, [[0.0, -0.036], [0.0, -0.014], [0.0002, -0.0132], [0.0012, -0.012]], shell) # 键前的挡条
