@@ -178,10 +178,11 @@ func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
 	easy = easy or inst.keyed and all.any(func(p): return not range(p % 12, 128, 12).any(inst.can)) # 琴上根本没有这个音，只好换调
 	for s in range(-48, 49, 1 if easy else 12):
 		var to := all.map(func(p): return p + s)
+		var able := to.filter(inst.can).size() # 折回来的音会让旋律走样，先求都弹得出来
 		var fit := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[1] and inst.can(p)).size()
 		var plain := to.filter(func(p): return p % 12 in Chords.ROOT.values()).size()
 		var near := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[0] + 12).size() if easy else 0 # 低把位
-		var rank := [fit, plain, near, int(s % 12 == 0), -absi(s)]
+		var rank := [able, fit, plain, near, int(s % 12 == 0), -absi(s)]
 		if rank > top:
 			top = rank
 			shift = s
