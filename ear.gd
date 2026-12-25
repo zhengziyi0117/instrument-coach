@@ -117,7 +117,7 @@ func feed(x: PackedFloat32Array) -> void:
 			_prev = _ring[i]
 			e += _hp * _hp
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
+		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * (0.13 if e > _env.max() * 1.3 else inst.settle):
 			_last = _done
 			_hits.append(_done - block)
 		_env.append(e)

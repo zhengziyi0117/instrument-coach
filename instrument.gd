@@ -31,6 +31,7 @@ var sounds := [] ## 录音 [文件, 实际音高]，音高带小数，用来校�
 var table := {} ## 和弦名 → [品格, 手指]，每位一个字符，x 不弹。写不成字符的就自己写 find()
 var lessons := [] ## [{title, about, bpm, meter, text, melody(单音旋律课)}]
 var window := 2048 ## 听音的分析窗，12 kHz 下的点数，必须是 2 的幂。低音乐器要更长才分得清，但判得更慢
+var settle := 0.13 ## 响过一下后多少秒内，声音自己又鼓起来一点不算新的一下。几个音互相打架、忽大忽小的乐器要长一点
 var low := 0 ## 要听的最低、最高音，_init 末尾不填就按 open 算
 var high := 0
 
