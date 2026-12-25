@@ -49,6 +49,8 @@ func basics(x: Node3D) -> void:
 		var s := sh.from_text(src)
 		eq("%s 转得过来 %s %s" % [x.title, src.left(12), s.notes], s.events.size() > 1 and s.events.all(func(e): return e.frets.any(func(f): return f >= 0)), true)
 	eq(x.title + " 吉他谱里弹不了的和弦会换调，不会悄悄丢掉", sh.from_text("e|-0-----0-|\nB|-0-0---0-|\nG|-1-------|\nD|-2-------|\nA|-2-------|\nE|-0-------|").events.size(), 3)
+	if "1" in x.tones: # 琴键上刻的就是简谱数字，不管 1 等于什么，谱上写几就弹几
+		eq(x.title + " 简谱照着数字弹", sh.from_text("1=bB\n1 1 5 5 6 6 5 1'").events.map(func(e): return x.tones[e.frets.find(0)]), ["1", "1", "5", "5", "6", "6", "5", "1'"])
 	x.free()
 
 

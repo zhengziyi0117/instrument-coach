@@ -126,7 +126,7 @@ func from_text(text: String, per := 4, easy := false) -> Dictionary:
 			out.title = line.strip_edges() # 没写「歌名：」的，开头那行多半就是。都叫一个名字，存的时候会互相盖掉
 		b = add_line(out, spans, line, b, per, no)
 	if spans.is_empty() and out.events.is_empty() and tune.is_empty() and hits.is_empty():
-		b = add_jianpu(out, lines, tune)
+		b = add_jianpu(out, lines, tune, "1" in inst.tones)
 	out.end = maxf(b, 1.0)
 	var asked := easy
 	easy = easy or hits.any(func(h): return inst.find(h[1]).is_empty()) # 有弹不了的，只好换调
@@ -414,8 +414,9 @@ static func jianpu(line: String) -> bool:
 	return RegEx.create_from_string("^[\\s0-7i|:_.·,，'’‘˙°\\x{307}\\x{323}()（）\\[\\]【】#b♯♭~—－-]+$").search(line) != null and RegEx.create_from_string("[1-7i]").search_all(line).size() > 2
 
 
-## 1' 高八度，5, 低八度（一段高低音可以写成【12】、(56)）；5_ 半拍，5. 加一半，5 - 两拍，0 不弹
-static func add_jianpu(out: Dictionary, lines: PackedStringArray, tune: Dictionary) -> float:
+## 1' 高八度，5, 低八度（一段高低音可以写成【12】、(56)）；5_ 半拍，5. 加一半，5 - 两拍，0 不弹。
+## same：琴键上刻的就是简谱数字，不管 1 等于什么，谱上写几就弹几
+static func add_jianpu(out: Dictionary, lines: PackedStringArray, tune: Dictionary, same: bool) -> float:
 	var b := 0.0
 	var d := 0.0 # 眼前这个音多长
 	var one := 60
@@ -423,7 +424,11 @@ static func add_jianpu(out: Dictionary, lines: PackedStringArray, tune: Dictiona
 	for line in lines:
 		var key := pick(line, "1\\s*[=＝]\\s*([A-G][#b♯♭]?|[#b♯♭][A-G])")
 		if key:
-			one = 60 + Chords.spell(key if key[0] in Chords.ROOT else key[1] + key[0])[0]
+			var up: int = Chords.spell(key if key[0] in Chords.ROOT else key[1] + key[0])[0]
+			if not same:
+				one = 60 + up
+			elif up:
+				out.notes.append("原曲是 %s 调，琴是 C 调，跟着原曲弹会对不上" % key)
 			head(line, out)
 		elif jianpu(line):
 			starts = []
