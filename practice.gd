@@ -380,6 +380,7 @@ func lane() -> void:
 						continue
 					say(Vector2(x, y + ball * 0.47), inst.tones[s] if inst.keyed else str(e.frets[s]), int(ball * (1.05 if inst.keyed else 1.33)), PAPER, 1, bold)
 			if many:
+				draw_circle(Vector2(x, top - 24), 15, Color("fdf8ee")) # 别让判定线穿过名字
 				say(Vector2(x, top - 16), e.name, 24, col, 1, bold)
 		else:
 			if now:

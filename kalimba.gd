@@ -33,14 +33,24 @@ func _init() -> void:
 		table[c] = ["".join(on.map(func(v): return "0" if v else "x")),
 			"".join(range(17).map(func(i): return "0" if not on[i] else ("1" if i < 8 or i == 8 and not on[9] else "2")))] # 中间那个键跟着旁边的键走
 	lessons = [
-		{title = "左一下，右一下", about = "1 在正中间，往两边找", bpm = 60, meter = 4, melody = true, text = "C4 D4 E4 F4 G4/2 G4/2 G4 F4 E4 D4 C4/2 C4/2 C4 E4 G4 E4 C4/4"},
+		{title = "左一下，右一下", about = "中间是 1，往两边找", bpm = 60, meter = 4, melody = true, text = "C4 D4 E4 F4 G4/2 G4/2 G4 F4 E4 D4 C4/2 C4/2 C4 E4 G4 E4 C4/4"},
 		{title = "小星星", about = "只用中间六个键", bpm = 72, meter = 4, melody = true, text = STAR},
 		{title = "欢乐颂", about = "一步一步走，不跳", bpm = 80, meter = 4, melody = true, text = JOY + "E4/1.5 D4/.5 D4/2 " + JOY + "D4/1.5 C4/.5 C4/2"},
-		{title = "两只老虎", about = "数字上加一点，就高八度", bpm = 80, meter = 4, melody = true, text = TIGER.replace("4=", "5=").replace("G3", "G4")},
+		{title = "两只老虎", about = "高音：带点的 1 写成 1'", bpm = 80, meter = 4, melody = true, text = TIGER.replace("4=", "5=").replace("G3", "G4")},
 		{title = "生日快乐", about = "三拍子，左右手换着来", bpm = 72, meter = 3, melody = true, text = "_/2 G4=祝/.75 G4=你/.25 A4=生 G4=日 C5=快 B4=乐/2 G4=祝/.75 G4=你/.25 A4=生 G4=日 D5=快 C5=乐/2 G4=祝/.75 G4=你/.25 G5=生 E5=日 C5=快 B4=乐 A4 F5=祝/.75 F5=你/.25 E5=生 C5=日 D5=快 C5=乐/3"},
 		{title = "卡农", about = "慢慢弹，让声音叠在一起", bpm = 72, meter = 4, melody = true, text = "E5/2 D5/2 C5/2 B4/2 A4/2 G4/2 A4/2 B4/2 C5 E5 G5 F5 E5 C5 E5 D5 C5 A4 C5 G4 F4 A4 G4 B4 C5/4"},
 		{title = "三个键一扫", about = "一个拇指扫出和弦", bpm = 60, meter = 4, text = "[C] _/4 [F] _/4 [C] _/4 [G] _/4 [Am] _/4 [F] _/4 [G] _/4 [C] _/4"},
 	]
+
+
+## 表里没有的，弹里面最像的：根音要对，音都得是这个和弦里的。C7、Cadd9 就弹 C，Gsus4 正好是 1 2 5
+func shape(root: int, kind: Array) -> Dictionary:
+	for same in [true, false]: # 先找同一个根音的
+		for c in table:
+			var on: Array = pitches(find(c).frets).filter(func(p): return p >= 0).map(func(p): return posmod(p - root, 12))
+			if (Chords.spell(c)[0] == root) == same and 0 in on and on.all(func(p): return p in kind):
+				return find(c)
+	return {}
 
 
 ## 左半边左手，右半边右手，正中间哪只手都行
@@ -69,7 +79,7 @@ func view(where: String, _top := 0) -> Array:
 	if where in ["play", "tune"]:
 		return [t.looking_at(at, Vector3(1, 0, 0)), 30.0]
 	t = t.looking_at(at, Vector3(1, 0.14, 0))
-	t.origin -= t.basis.x * 0.113
+	t.origin -= t.basis * Vector3(0.113, 0.014, 0)
 	return [t, 30.0]
 
 
@@ -82,6 +92,13 @@ func spot(i: int, _f: int) -> Vector3:
 	return Vector3(0.0032 - reach(i), (8 - i) * GAP, TIP + 0.0005)
 
 
+## 整根琴键都点得中，不用非点在圆圈上
+func touch(from: Vector3, dir: Vector3) -> Array:
+	var p := from + dir * (TIP - from.z) / dir.z
+	var i := roundi(8 - p.y / GAP)
+	return [i, 0] if i in range(17) and p.x < 0.0 and p.x > -reach(i) else []
+
+
 func build() -> void:
 	var koa := wood("body.jpg", Color(0.80, 0.59, 0.43), 0.38, 0.4)
 	var dark := wood("board.jpg", Color(0.34, 0.24, 0.19), 0.5, 0.15)
@@ -90,15 +107,8 @@ func build() -> void:
 	var ink := mat(Color(0.03, 0.03, 0.03), 0.9)
 	var c := Curve2D.new()
 	c.add_point(Vector2(-0.133, 0), Vector2.ZERO, Vector2(0, 0.050))
-	c.add_point(Vector2(-0.100, 0.0690), Vector2(-0.026, 0), Vector2(0.040, 0))
-	c.add_point(Vector2(0.026, 0.0670), Vector2(-0.040, 0), Vector2(0.022, 0))
-## 整根琴键都点得中，不用非点在圆圈上
-func touch(from: Vector3, dir: Vector3) -> Array:
-	var p := from + dir * (TIP - from.z) / dir.z
-	var i := roundi(8 - p.y / GAP)
-	return [i, 0] if i in range(17) and p.x < 0.0 and p.x > -reach(i) else []
-
-
+	c.add_point(Vector2(-0.100, 0.0700), Vector2(-0.026, 0), Vector2(0.040, 0))
+	c.add_point(Vector2(0.026, 0.0680), Vector2(-0.040, 0), Vector2(0.022, 0))
 	c.add_point(Vector2(0.053, 0), Vector2(0, 0.052))
 	loft(mirror(c.tessellate(5, 2.0)), [[0.006, -0.0645], [0.002, -0.0630], [0.0, -0.0590], [0.0, TOP - 0.005], [0.0015, TOP - 0.0015], [0.005, TOP]], koa)
 	for r in [[0.0170, dark, -0.0001, 0.0], [0.0142, wood("body.jpg", Color(0.42, 0.27, 0.16), 0.8, 0.0), 0.0, 0.0], [0.0133, mat(Color(0.006, 0.004, 0.003), 1.0), 0.0001, -0.0008]]: # 音孔：斜着看，上沿露出一点板子的厚度
@@ -109,7 +119,7 @@ func touch(from: Vector3, dir: Vector3) -> Array:
 		disc.radial_segments = 64
 		add(disc, r[1], Vector3(-0.094 + r[3], 0, TOP + r[2]), Vector3(PI / 2, 0, 0))
 	# 琴桥：木座上前后两根钢条垫着琴键，中间一条压片用螺丝往下压
-	var w := 8.0 * GAP + 0.0055
+	var w := 8.0 * GAP + 0.0042
 	loft(PackedVector2Array([Vector2(-0.004, -w), Vector2(0.024, -w), Vector2(0.024, w), Vector2(-0.004, w)]), [[0.0, TOP - 0.001], [0.0, TOP + 0.0042], [0.0008, TOP + 0.005]], dark)
 	for x in [0.0, 0.020]:
 		rod(Vector3(x, -w + 0.001, LIE - 0.0020), Vector3(x, w - 0.001, LIE - 0.0020), 0.0015, 0.0015, steel)
