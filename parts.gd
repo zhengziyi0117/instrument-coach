@@ -45,6 +45,8 @@ func rod(a: Vector3, b: Vector3, r0: float, r1: float, m: Material) -> void:
 
 ## 带音乐厅混响的总线
 func hall(room: float, wet: float) -> void:
+	if AudioServer.get_bus_index("Hall") >= 0: # 换乐器时用同一个房间
+		return
 	var bus := AudioServer.bus_count
 	AudioServer.add_bus(bus)
 	AudioServer.set_bus_name(bus, "Hall")

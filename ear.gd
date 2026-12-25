@@ -4,15 +4,13 @@ extends Node
 
 signal struck(result: Dictionary) ## 拨弦后约 0.2 秒给出 {peaks, before, ago}
 
-const Chords := preload("res://chords.gd")
-const DEC := 4 ## 先降到约 12 kHz，尤克里里的基音都在 1100 Hz 以下
-const N := 2048 ## 分析窗约 170 毫秒，分辨率约 6 Hz，够分开相邻半音
+const DEC := 4 ## 先降到约 12 kHz，这些乐器的基音都够用
 const SKIP := 0.045 ## 秒，跳过拨弦瞬间的噪声
 const LATENCY := 0.05 ## 秒，声卡延迟。跟节奏时总说你「晚了」就调大
 const PURE := 0.8 ## 0..1，声音要多像弦才算数。说话被当成琴声就调大，拨了弦没反应就调小
-const LOW := 55
-const HIGH := 96
 
+var inst: Node3D ## 正在听哪件乐器
+var N := 2048 ## 分析窗。2048 约 170 毫秒，分辨率约 6 Hz，够分开尤克里里的相邻半音
 var use_mic := false
 var offline := false ## 测试用
 var level := 0.0 ## 当前音量 0..1，给界面画音量条
@@ -32,12 +30,27 @@ var _string := -99999 ## 最近一次确实是拨弦的时刻
 var _track: Array = [] ## 调音时最近 0.2 秒的 [时刻, 音高]
 var _seen := false
 var _sim := PackedFloat32Array() ## 虚拟琴排队等着被听的声音
-var _wav := []
 var _made := {} ## 拼好的扫弦，同一个和弦不用重算
 
-static var _cos := PackedFloat32Array()
-static var _sin := PackedFloat32Array()
-static var _win := PackedFloat32Array()
+var _cos := PackedFloat32Array()
+var _sin := PackedFloat32Array()
+var _win := PackedFloat32Array()
+
+
+## 换一件乐器来听
+func use(x: Node3D) -> void:
+	inst = x
+	N = x.window
+	_cos.clear()
+	_made.clear()
+	_sim.clear()
+	_hits.clear()
+	_track.clear()
+	tuner = {}
+
+
+static func hz(midi: float) -> float:
+	return 440.0 * pow(2.0, (midi - 69.0) / 12.0)
 
 
 func _process(delta: float) -> void:
@@ -137,12 +150,14 @@ var _prev := 0.0
 
 ## 频谱里的尖峰 → {MIDI 半音: 强度}，最强的为 1。不在半音附近的不要。
 ## pure：最强 8 个尖峰占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
-static func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
+func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 	var mag := spectrum(x)
 	var out := {}
 	var top := 0.0
-	var lo := int(440.0 * pow(2.0, (LOW - 69.5) / 12.0) / r * N)
-	var hi := mini(int(440.0 * pow(2.0, (HIGH - 68.5) / 12.0) / r * N), N / 2 - 2)
+	var low: int = inst.low if inst.low else inst.open.min() - 5
+	var high: int = inst.high if inst.high else inst.open.max() + 27
+	var lo := maxi(1, int(hz(low - 0.5) / r * N))
+	var hi := mini(int(hz(high + 0.5) / r * N), N / 2 - 2)
 	for k in range(lo, hi):
 		if mag[k] > mag[k - 1] and mag[k] >= mag[k + 1]:
 			var a := mag[k - 1]
@@ -159,7 +174,7 @@ static func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 	out["top"] = top
 	var tops := []
 	var all := 0.0
-	for k in range(int(150.0 / r * N), int(2500.0 / r * N)):
+	for k in range(maxi(1, int(hz(low) * 0.765 / r * N)), int(2500.0 / r * N)):
 		all += mag[k] * mag[k]
 		if mag[k] > mag[k - 1] and mag[k] >= mag[k + 1]:
 			tops.append(mag[k - 1] * mag[k - 1] + mag[k] * mag[k] + mag[k + 1] * mag[k + 1])
@@ -169,7 +184,7 @@ static func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 
 
 ## 加窗 FFT，返回幅度谱
-static func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
+func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 	if _cos.is_empty():
 		_cos.resize(N / 2)
 		_sin.resize(N / 2)
@@ -219,17 +234,18 @@ static func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 
 ## 对照应该按的品格，逐根弦给结论。frets 里 -1 表示这根弦不弹。
 ## 返回 {ok, strings: [{state, fret}], heard}；state："good" 对 / "open" 没按实，响的是空弦 / "wrong" 按错格 / "weak" 没怎么响 / "off" 不用弹
-static func judge(hit: Dictionary, frets: Array) -> Dictionary:
-	if frets.count(-1) >= 3:
+func judge(hit: Dictionary, frets: Array) -> Dictionary:
+	if inst.is_single(frets):
 		return judge_note(hit, frets)
 	var pk: Dictionary = hit.peaks
-	var want := Chords.pitches(frets)
+	var want: Array = inst.pitches(frets)
 	var st := []
-	for i in 4:
+	var open: Array = inst.open
+	for i in open.size():
 		st.append({state = "off" if frets[i] < 0 else "good", fret = frets[i]})
 	var extra := []
 	for p in pk:
-		if p is String or pk[p] < 0.16 or p > 84:
+		if p is String or pk[p] < 0.16 or p > open.max() + 15:
 			continue
 		if p in want or p - 12 in want or p - 19 in want or p - 24 in want:
 			continue
@@ -239,19 +255,19 @@ static func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	for p in extra:
 		var best := -1
 		var far := 99
-		for i in 4:
-			if frets[i] > 0 and p == Chords.OPEN[i] and st[i].state == "good":
+		for i in open.size():
+			if frets[i] > 0 and p == open[i] and st[i].state == "good":
 				best = i
 				far = 0
 				break
-			var f: int = p - Chords.OPEN[i]
-			if frets[i] >= 0 and f >= 0 and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
+			var f: int = p - open[i]
+			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
 				best = i
 				far = absi(f - frets[i])
 		if best >= 0:
-			var f: int = p - Chords.OPEN[best]
+			var f: int = p - open[best]
 			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f}
-	for i in 4:
+	for i in open.size():
 		if st[i].state == "good" and pk.get(want[i], 0.0) < 0.045:
 			st[i].state = "weak"
 	var bad := st.filter(func(s): return s.state in ["open", "wrong"]).size()
@@ -263,7 +279,7 @@ static func judge(hit: Dictionary, frets: Array) -> Dictionary:
 
 
 ## 单音：看拨弦前后新冒出来的最强的音
-static func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
+func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 	var i := 0
 	while frets[i] < 0:
 		i += 1
@@ -279,8 +295,8 @@ static func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 		if v > 0.0:
 			fresh[p] = v
 			top = maxf(top, v)
-	var want: int = Chords.OPEN[i] + frets[i]
-	var st := [{state = "off", fret = -1}, {state = "off", fret = -1}, {state = "off", fret = -1}, {state = "off", fret = -1}]
+	var want: int = inst.open[i] + frets[i]
+	var st := frets.map(func(_f): return {state = "off", fret = -1})
 	var ok: bool = fresh.get(want, 0.0) > top * 0.35
 	var got := want
 	if not ok:
@@ -290,32 +306,20 @@ static func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 		if fresh.get(got - 12, 0.0) > top * 0.12: # 八度泛音有时比基音还响
 			got -= 12
 		ok = got == want
-	var f: int = got - Chords.OPEN[i]
-	st[i] = {state = "good" if ok else ("open" if f == 0 else "wrong"), fret = f}
-	return {ok = ok, strings = st, heard = "" if ok else where(got)}
-
-
-## 音高 → 最靠近琴头的弹法，说给人听
-static func where(p: int) -> String:
-	var best := ""
-	var low := 99
-	for i in 4:
-		var f: int = p - Chords.OPEN[i]
-		if f >= 0 and f < low:
-			low = f
-			best = "%d 弦%s" % [4 - i, "空弦" if f == 0 else "第 %d 格" % f]
-	return best
+	var f: int = got - inst.open[i]
+	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
+	return {ok = ok, strings = st, heard = "" if ok else inst.where(got)}
 
 
 ## 听起来最像哪个和弦
-static func guess(pk: Dictionary) -> String:
+func guess(pk: Dictionary) -> String:
 	var best := ""
 	var top := 0.0
-	for name in Chords.TABLE:
-		var want := Chords.pitches(Chords.digits(Chords.TABLE[name][0]))
+	for name in inst.chords():
+		var want: Array = inst.pitches(inst.find(name).frets).filter(func(p): return p >= 0)
 		var s := 0.0
 		for p in pk:
-			if p is String or p > 76:
+			if p is String or p > inst.open.max() + 7:
 				continue
 			var v: float = minf(pk[p], 0.6)
 			s += v if p in want else (0.0 if p - 12 in want else -v)
@@ -348,11 +352,11 @@ func steady(r: float) -> Dictionary:
 
 ## 最近一段声音的单音音高（YIN）
 func listen_one(r: float) -> Dictionary:
-	if _ring.size() < 1200 or level < 0.22:
+	var lo := int(r / (hz(inst.open.max()) * 1.6))
+	var hi := int(r / (hz(inst.open.min()) * 0.573))
+	if _ring.size() < hi + 1120 or level < 0.22:
 		return {}
-	var x := _ring.slice(_ring.size() - 1200)
-	var lo := int(r / 700.0)
-	var hi := int(r / 150.0)
+	var x := _ring.slice(_ring.size() - hi - 1120)
 	var w := x.size() - hi - 1
 	var d := PackedFloat32Array()
 	d.resize(hi + 2)
@@ -379,7 +383,7 @@ func listen_one(r: float) -> Dictionary:
 func strum(frets: Array, up := false, gain := 1.0) -> void:
 	var key := str(frets, up, gain)
 	if not _made.has(key):
-		_made[key] = render(frets, up, gain, 0.016, [0, 0, 0, 0])
+		_made[key] = render(frets, up, gain, 0.016)
 	var add: PackedFloat32Array = _made[key]
 	for i in _sim.size(): # 重新拨弦会盖掉前一次的余音
 		_sim[i] *= 0.25 * exp(-i / 4000.0)
@@ -389,28 +393,20 @@ func strum(frets: Array, up := false, gain := 1.0) -> void:
 		_sim[i] += add[i]
 
 
-func render(frets: Array, up: bool, gain: float, gap: float, detune: Array, gains := [1.0, 1.0, 1.0, 1.0]) -> PackedFloat32Array:
-	if _wav.is_empty():
-		for n in ["067", "060", "064", "069"]:
-			var s := AudioStreamWAV.load_from_file("res://assets/uke/%s.wav" % n)
-			var raw := s.data
-			var v := PackedFloat32Array()
-			v.resize(mini(raw.size() / 2, 72000))
-			for i in v.size():
-				v[i] = raw.decode_s16(i * 2) / 32768.0
-			_wav.append(v)
+func render(frets: Array, up: bool, gain: float, gap: float, detune := [], gains := []) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(60000)
 	var order := 0
-	for k in 4:
-		var i := 3 - k if up else k
+	for k in frets.size():
+		var i: int = frets.size() - 1 - k if up else k
 		if frets[i] < 0:
 			continue
-		var src: PackedFloat32Array = _wav[i]
-		var rate := pow(2.0, (frets[i] * 100.0 - [-5.0, -30.0, -30.0, -14.0][i] + detune[i]) / 1200.0)
+		var n0: int = inst.pick(i)
+		var src: PackedFloat32Array = inst.raw(n0)
+		var rate: float = inst.ratio(i, frets[i] + (detune[i] / 100.0 if detune else 0.0)) * inst.wav(n0).mix_rate / 48000.0
 		var o := int(order * gap * 48000.0)
 		order += 1
-		var g: float = gain * gains[i] * 0.22
+		var g: float = gain * (gains[i] if gains else 1.0) * 0.22
 		for j in mini(out.size() - o, int((src.size() - 2) / rate)):
 			var q := j * rate
 			var n := int(q)

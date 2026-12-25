@@ -1,12 +1,13 @@
 extends Node3D
-## 尤克里里陪练：首页（课程、导入的谱子）、导入、调音、练习、成绩。
+## 乐器陪练：首页（选乐器、课程、导入的谱子）、导入、调音、练习、成绩。
 
 enum { HOME, IMPORT, TUNE, PLAY, RESULT }
 
 const Sheet := preload("res://sheet.gd")
 const Chords := preload("res://chords.gd")
-const Uke := preload("res://ukulele.gd")
 const Practice := preload("res://practice.gd")
+const Parts := preload("res://parts.gd")
+const BAND := ["ukulele", "guitar", "bass", "kalimba", "piano"] ## 乐器文件名，按首页上的顺序
 const INK := Practice.INK
 const PAPER := Practice.PAPER
 const GOOD := Practice.GOOD
@@ -18,6 +19,9 @@ const SAVE := "user://save.cfg"
 const EXAMPLE := "歌名：小星星\n速度：72\n\nC       F   C\n一闪一闪亮晶晶\nF   C   G7  C\n满天都是小星星"
 
 var state := HOME
+var kind := "ukulele" ## 手上的乐器
+var inst: Node3D
+var sheet: Sheet
 var save_off := false ## 测试时不碰真实存档
 var song := {}
 var virtual := true
@@ -45,7 +49,6 @@ var bold: SystemFont
 var box: TextEdit
 var tell: Label
 
-@onready var uke := $Ukulele
 @onready var ear := $Ear
 @onready var cam: Camera3D = $Camera
 @onready var paint: Control = $Layer/Paint
@@ -64,7 +67,6 @@ func _ready() -> void:
 		p.set_anchors_preset(Control.PRESET_FULL_RECT)
 	paint.draw.connect(draw)
 	practice.ear = ear
-	practice.uke = uke
 	practice.cam = cam
 	practice.font = font
 	practice.bold = bold
@@ -78,6 +80,7 @@ func _ready() -> void:
 		get_window().size = Vector2i(Vector2(1280, 720) * maxf(k, 0.5))
 		get_window().move_to_center()
 		get_window().files_dropped.connect(func(fs): read_file(fs[0]))
+	take(kind)
 	apply_source()
 	go(HOME)
 	cam.global_transform = shot()[0]
@@ -113,7 +116,11 @@ func light() -> void:
 	sun.light_angular_distance = 2.5
 	var cloth := QuadMesh.new() # 桌布
 	cloth.size = Vector2(8, 8)
-	uke.add(cloth, uke.mat(Color("1d7a7d"), 0.95), Vector3(0, 0, -0.066))
+	var table := MeshInstance3D.new()
+	table.mesh = cloth
+	table.material_override = Parts.mat(Color("1d7a7d"), 0.95)
+	table.position.z = -0.066
+	add_child(table)
 
 
 func look() -> Theme:
@@ -168,6 +175,34 @@ func btn(text: String, r: Rect2, cb: Callable, main := false, parent: Control = 
 	return b
 
 
+# ---------- 换乐器 ----------
+
+## 拿起一件乐器
+func take(k: String) -> void:
+	if inst:
+		inst.queue_free()
+	kind = k
+	inst = load("res://%s.gd" % k).new()
+	add_child(inst)
+	sheet = Sheet.new(inst)
+	ear.use(inst)
+	practice.inst = inst
+	_target = -1
+	_heard = {}
+	get_window().title = inst.title + "陪练"
+
+
+func swap(k: String) -> void:
+	take(k)
+	save()
+	go(HOME)
+
+
+## 成绩按乐器分开记。尤克里里最早，不加前缀
+func key(title: String) -> String:
+	return title if kind == "ukulele" else kind + "/" + title
+
+
 # ---------- 存档 ----------
 
 func load_save() -> void:
@@ -176,6 +211,9 @@ func load_save() -> void:
 		virtual = c.get_value("me", "virtual", true)
 		chosen = c.get_value("me", "chosen", false)
 		best = c.get_value("me", "best", {})
+		kind = c.get_value("me", "kind", "ukulele")
+		if not kind in BAND:
+			kind = "ukulele"
 
 
 func save() -> void:
@@ -185,6 +223,7 @@ func save() -> void:
 	c.set_value("me", "virtual", virtual)
 	c.set_value("me", "chosen", chosen)
 	c.set_value("me", "best", best)
+	c.set_value("me", "kind", kind)
 	c.save(SAVE)
 
 
@@ -195,17 +234,24 @@ func mine() -> Array:
 func open_mine(f: String) -> void:
 	var a := FileAccess.open("user://songs/" + f, FileAccess.READ)
 	var s = a.get_var() if a else null
-	if s is Dictionary and s.has("events") and s.events.size():
-		begin(s)
+	if s is Dictionary and s.has("text"):
+		var d: Dictionary = read(s)
+		if d.events.size():
+			begin(d)
 
 
-func keep(s: Dictionary) -> void:
+## 存的是原谱，换了乐器再打开，会重新变成那件乐器的弹法
+func keep(title: String) -> void:
 	if save_off or ear.offline:
 		return
 	DirAccess.make_dir_recursive_absolute("user://songs")
-	var a := FileAccess.open("user://songs/%s.song" % s.title.validate_filename().left(40), FileAccess.WRITE)
+	var a := FileAccess.open("user://songs/%s.song" % title.validate_filename().left(40), FileAccess.WRITE)
 	if a:
-		a.store_var(s)
+		a.store_var({text = box.text, midi = midi, per = per, easy = easy})
+
+
+func read(s: Dictionary) -> Dictionary:
+	return sheet.from_midi(s.midi[0], s.midi[1], s.easy) if s.midi else sheet.from_text(s.text, s.per, s.easy)
 
 
 # ---------- 切换画面 ----------
@@ -245,8 +291,10 @@ func go(s: int) -> void:
 			importer()
 		TUNE:
 			btn("← 返回", Rect2(28, 20, 110, 42), go.bind(HOME))
-			for i in 4:
-				btn("%d 弦 %s" % [4 - i, "GCEA"[i]], Rect2(334 + i * 156, 300, 140, 50), aim.bind(i)).toggle_mode = true
+			var n: int = inst.open.size()
+			var w := minf(140.0, 1200.0 / n - 8.0)
+			for i in n:
+				btn(inst.names[i] + " " + inst.tones[i] if w > 100.0 else inst.tones[i], Rect2(640 + (i - n / 2.0) * (w + 16.0 if w == 140.0 else w + 8.0) + 4.0, 300, w, 50), aim.bind(i)).toggle_mode = true
 		PLAY:
 			bar()
 		RESULT:
@@ -257,17 +305,29 @@ func go(s: int) -> void:
 
 
 func home() -> void:
-	btn("＋ 导入谱子", Rect2(48, 146, 180, 52), go.bind(IMPORT), true)
-	btn("调音", Rect2(240, 146, 96, 52), go.bind(TUNE))
-	var a := btn("用麦克风听我弹", Rect2(368, 146, 176, 52), set_source.bind(false))
-	var b := btn("虚拟琴", Rect2(552, 146, 100, 52), set_source.bind(true))
+	var at := 48.0
+	for k in BAND:
+		if not ResourceLoader.exists("res://%s.gd" % k):
+			continue
+		var one: Node3D = inst if k == kind else load("res://%s.gd" % k).new()
+		var c := btn(one.title, Rect2(at, 22, 116, 42), swap.bind(k))
+		c.toggle_mode = true
+		c.set_pressed_no_signal(k == kind)
+		at += 124.0
+		if k != kind:
+			one.free()
+	btn("＋ 导入谱子", Rect2(48, 170, 180, 52), go.bind(IMPORT), true)
+	if inst.tunable:
+		btn("调音", Rect2(240, 170, 96, 52), go.bind(TUNE))
+	var a := btn("用麦克风听我弹", Rect2(368, 170, 176, 52), set_source.bind(false))
+	var b := btn("虚拟琴", Rect2(552, 170, 100, 52), set_source.bind(true))
 	for x in [a, b]:
 		x.toggle_mode = true
 	a.set_pressed_no_signal(chosen and not virtual)
 	b.set_pressed_no_signal(not chosen or virtual)
 	var sc := ScrollContainer.new()
-	sc.position = Vector2(48, 246)
-	sc.size = Vector2(620, 446)
+	sc.position = Vector2(48, 270)
+	sc.size = Vector2(620, 422)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	ui.add_child(sc)
 	var grid := GridContainer.new()
@@ -275,8 +335,8 @@ func home() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
 	sc.add_child(grid)
-	for i in Sheet.LESSONS.size():
-		card(grid, Sheet.LESSONS[i].title, "第 %d 课 · %s" % [i + 1, Sheet.LESSONS[i].about], func(): begin(Sheet.lesson(i)))
+	for i in inst.lessons.size():
+		card(grid, inst.lessons[i].title, "第 %d 课 · %s" % [i + 1, inst.lessons[i].about], func(): begin(sheet.lesson(i)))
 	for f in mine():
 		var name: String = f.get_basename()
 		var c := card(grid, name, "我导入的", open_mine.bind(f))
@@ -295,11 +355,18 @@ func card(grid: Control, title: String, about: String, cb: Callable) -> Button:
 	t.add_theme_font_size_override("font_size", 23)
 	b.add_child(t)
 	var s := Label.new()
-	s.text = about + ("  ·  最好 %d 分" % best[title] if best.has(title) else "")
+	s.text = about
 	s.position = Vector2(18, 44)
 	s.add_theme_font_size_override("font_size", 16)
 	s.add_theme_color_override("font_color", Color(INK, 0.75))
 	b.add_child(s)
+	if best.has(key(title)):
+		var top := Label.new()
+		top.text = "%d 分" % best[key(title)]
+		top.position = Vector2(200, 12)
+		top.size = Vector2(82, 30)
+		top.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		b.add_child(top)
 	return b
 
 
@@ -343,14 +410,14 @@ func listen() -> void:
 
 
 func drill() -> void:
-	var s := Sheet.from_text("歌名：%s ⇄ %s\n%s" % [result.drill[0], result.drill[1], " ".join([result.drill[0], result.drill[1]] + result.drill + result.drill)], 4)
+	var s := sheet.from_text("歌名：%s ⇄ %s\n%s" % [result.drill[0], result.drill[1], " ".join([result.drill[0], result.drill[1]] + result.drill + result.drill)], 4)
 	s.bpm = 60.0
 	begin(s)
 
 
 func done(r: Dictionary) -> void:
 	result = r
-	best[song.title] = maxi(best.get(song.title, 0), r.score)
+	best[key(song.title)] = maxi(best.get(key(song.title), 0), r.score)
 	save()
 	go(RESULT)
 
@@ -404,9 +471,9 @@ func go_keep_text() -> void:
 
 
 func check() -> void:
-	draft = Sheet.from_midi(midi[0], midi[1], easy) if midi else Sheet.from_text(box.text, per, easy)
+	draft = read({text = box.text, midi = midi, per = per, easy = easy})
 	if box.text.strip_edges().is_empty() and midi.is_empty():
-		tell.text = "吉他谱也能用，会换成尤克里里的弹法。支持：和弦加歌词（文字、图片、PDF）、四线谱、吉他六线谱、简谱（文字）、MIDI。文件可以直接拖进窗口。"
+		tell.text = "别的乐器的谱也能用，会换成%s的弹法。支持：和弦加歌词（文字、图片、PDF）、四线谱、吉他六线谱、简谱（文字）、MIDI。文件可以直接拖进窗口。" % inst.title
 		return
 	if draft.events.is_empty():
 		tell.text = "还没认出内容。和弦要写成 C、Am、G7 这样，放在歌词上面一行，或者写成 [C] 夹在歌词里。"
@@ -421,7 +488,7 @@ func check() -> void:
 func start_import() -> void:
 	check()
 	if draft.events.size():
-		keep(draft)
+		keep(draft.title)
 		begin(draft)
 
 
@@ -444,7 +511,7 @@ func read_file(path: String) -> void:
 		tell.text = "这个文件是空的，或者打不开。"
 		return
 	if kind in ["mid", "midi"]:
-		var s := Sheet.from_midi(d, path.get_file().get_basename())
+		var s := sheet.from_midi(d, path.get_file().get_basename())
 		if s.events.is_empty():
 			tell.text = "；".join(s.notes)
 			return
@@ -492,10 +559,10 @@ func aim(i: int) -> void:
 	_hold = 0.0
 	if ear.use_mic:
 		_ref = _clock + 2.2
-		get_tree().create_timer(1.6).timeout.connect(uke.damp.bind("s%d" % i, 0.25))
+		get_tree().create_timer(1.6).timeout.connect(inst.damp.bind("s%d" % i, 0.25))
 	else:
-		ear.strum(range(4).map(func(k): return 0 if k == i else -1))
-	uke.pluck(i, 0)
+		ear.strum(range(inst.open.size()).map(func(k): return 0 if k == i else -1))
+	inst.pluck(i, 0)
 
 
 func tuning(delta: float) -> void:
@@ -505,13 +572,13 @@ func tuning(delta: float) -> void:
 		return
 	var i := _target
 	if i < 0:
-		for k in 4:
-			if i < 0 or absf(Chords.OPEN[k] - t.midi) < absf(Chords.OPEN[i] - t.midi):
+		for k in inst.open.size():
+			if i < 0 or absf(inst.open[k] - t.midi) < absf(inst.open[i] - t.midi):
 				i = k
-	var off: float = (t.midi - Chords.OPEN[i]) * 100.0
+	var off: float = (t.midi - inst.open[i]) * 100.0
 	if absf(absf(off) - 1200.0) < 60.0: # 偶尔会听成高低一个八度
 		off -= signf(off) * 1200.0
-	var fret := maxi(0, roundi(off / 100.0)) # 比空弦高出半音以上，多半是按着弦在测
+	var fret := 0 if inst.keyed else maxi(0, roundi(off / 100.0)) # 比空弦高出半音以上，多半是按着弦在测
 	off -= fret * 100.0
 	_heard = {string = i, fret = fret, off = off, at = _clock, ref = _clock < _ref}
 	_needle = lerpf(_needle, clampf(off, -60, 60), 1.0 - exp(-delta * 10.0))
@@ -533,21 +600,14 @@ func _process(delta: float) -> void:
 
 ## 每个画面的机位 [位置朝向, 视角]
 func shot() -> Array:
-	if state == PLAY: # 琴颈横在下半屏：琴头在左、1 弦在上，和自己低头看琴一样
-		var f: int = 0
+	var top := 0
+	if state == PLAY:
 		for e in song.get("events", []):
-			f = maxi(f, e.frets.max())
-		var x := 0.310 if f <= 9 else 0.270
-		return [Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)), Vector3(x, -0.0290, 0.266)), 23.5]
-	var eye := Vector3(0.10, -0.30, 1.25)
-	var at := Vector3(0.10, 0.0, 0.0)
-	var up := Vector3(0.75, 0.66, 0)
-	var t := Transform3D(Basis(), eye).looking_at(at, up)
-	t.origin += t.basis.x * (-0.27 + 0.004 * sin(_clock * 0.6)) # 琴放在画面右侧
-	if state == TUNE:
-		t = Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)).rotated(Vector3.RIGHT, 0.0), Vector3(0.38, -0.040, 0.42))
-		return [t, 30.0]
-	return [t, 30.0]
+			top = maxi(top, e.frets.max())
+	var v: Array = inst.view({PLAY: "play", TUNE: "tune"}.get(state, "home"), top)
+	if not state in [PLAY, TUNE]: # 轻轻晃一点，不死板
+		v[0].origin += v[0].basis.x * 0.004 * sin(_clock * 0.6)
+	return v
 
 
 func say(p: Vector2, s: String, size: int, col: Color, align := 0, f: Font = null) -> void:
@@ -562,19 +622,19 @@ func draw() -> void:
 			paint.draw_rect(Rect2(0, 0, 720, 720), PAPER)
 	match state:
 		HOME:
-			say(Vector2(48, 82), "尤克里里陪练", 50, INK, 0, bold)
-			say(Vector2(50, 118), "看着弹，它听着，哪根弦不对会告诉你。", 19, Color(INK, 0.85))
+			say(Vector2(48, 118), inst.title + "陪练", 42, INK, 0, bold)
+			say(Vector2(50, 150), "看着弹，它听着，%s不对会告诉你。" % ("哪个键" if inst.keyed else "哪根弦"), 19, Color(INK, 0.85))
 			var src := "点「用麦克风听我弹」，拿起琴就能开始。没有琴可以先用虚拟琴试。"
 			if ear.use_mic:
 				src = "正在听" if ear.deaf < 1.5 else "没收到声音：系统设置 › 隐私与安全性 › 麦克风，允许 Godot 后重开"
-				paint.draw_style_box(flat(Color(INK, 0.12), 5), Rect2(116, 218, 160, 10))
-				paint.draw_style_box(flat(GOOD, 5), Rect2(116, 218, maxf(10.0, 160 * ear.level), 10))
+				paint.draw_style_box(flat(Color(INK, 0.12), 5), Rect2(116, 242, 160, 10))
+				paint.draw_style_box(flat(GOOD, 5), Rect2(116, 242, maxf(10.0, 160 * ear.level), 10))
 				if ear.deaf < 1.5:
-					say(Vector2(290, 229), "先调音再练，判得更准", 16, Color(INK, 0.8))
+					say(Vector2(290, 253), "先调音再练，判得更准" if inst.tunable else "麦克风离琴近一点，判得更准", 16, Color(INK, 0.8))
 				else:
 					src = ""
-					say(Vector2(290, 229), "没有声音？系统设置 › 隐私与安全性 › 麦克风", 16, BAD)
-			say(Vector2(50, 230), src, 17, Color(INK, 0.85))
+					say(Vector2(290, 253), "没有声音？系统设置 › 隐私与安全性 › 麦克风", 16, BAD)
+			say(Vector2(50, 254), src, 17, Color(INK, 0.85))
 		IMPORT:
 			say(Vector2(180, 56), "导入谱子", 34, INK, 0, bold)
 			say(Vector2(410, 119), "每个和弦", 17, Color(INK, 0.85), 2)
@@ -595,14 +655,14 @@ func draw_tuner() -> void:
 		var x := c.x + k * 55.0
 		paint.draw_line(Vector2(x, c.y - (18 if k else 34)), Vector2(x, c.y), Color(INK, 0.4 if k else 0.9), 3.0)
 	var live: bool = _heard and _clock - _heard.at < 1.2
-	var words := "一次拨一根弦，让它响着" if ear.use_mic else "点下面的按钮听标准音"
+	var words := "一次只弹一个音，让它响着" if ear.use_mic else "点下面的按钮听标准音"
 	var col := INK
 	if live:
 		var ok: bool = absf(_heard.off) < NEAR
 		col = GOOD if ok else BAD
 		var gap: float = absf(_heard.off)
 		var far := "%d 音分" % roundi(gap) if gap < 100.0 else "%.1f 个半音" % (gap / 100.0)
-		words = "%d 弦 %s   " % [4 - _heard.string, "GCEA"[_heard.string]]
+		words = "%s %s   " % [inst.names[_heard.string], inst.tones[_heard.string]]
 		if _heard.ref:
 			words = "这是标准音，" + ("Mac 听得准" if ok else "Mac 听偏了 " + far)
 		else:
@@ -616,7 +676,7 @@ func draw_tuner() -> void:
 					tip = "正常，按弦本来就会偏一点，弹和弦几乎听不出来"
 				say(Vector2(640, 186), tip + "。如果你没按弦，就是弦太紧了，要拧松", 18, Color(INK, 0.85), 1)
 			else:
-				words += "准了" if ok else ("低了 %s，拧紧一点" if _heard.off < 0 else "高了 %s，拧松一点") % far
+				words += "准了" if ok else (inst.tune_words[int(_heard.off > 0)]) % far
 	var x := c.x + clampf(_needle, -60, 60) / 60.0 * 330.0
 	paint.draw_colored_polygon(PackedVector2Array([Vector2(x, c.y + 6), Vector2(x - 13, c.y + 30), Vector2(x + 13, c.y + 30)]), col)
 	say(Vector2(640, 150), words, 40, col, 1, bold)

@@ -1,8 +1,7 @@
 extends SceneTree
 ## 整局自检：虚拟琴走和麦克风一样的识别，弹对、弹错、不出声、跟节奏、导入都过一遍。
-## godot --headless --path . --quit-after 20000 -s test_game.gd
+## godot --headless --path . --quit-after 40000 -s test_game.gd [-- guitar]   不写乐器就全测
 
-const Sheet := preload("res://sheet.gd")
 var main
 var ear
 var pr
@@ -55,36 +54,89 @@ func run() -> void:
 	pr.set_process(false)
 	main.virtual = true
 	main.apply_source()
+	var pick := OS.get_cmdline_user_args()
+	for k in main.BAND:
+		if ResourceLoader.exists("res://%s.gd" % k) and (pick.is_empty() or k in pick):
+			await tour(k)
+	if pick.is_empty() or "ukulele" in pick:
+		await details()
+	print("全部通过" if bad == 0 else "失败 %d" % bad)
+	quit(mini(bad, 1))
+
+
+## 每件乐器：扬声器真的出声，每课都能弹对，轻轻弹也听得到，不出声不往下走，弹错听得出来，导入的谱能练，调音能开
+func tour(k: String) -> void:
+	main.take(k)
+	main.go(main.HOME)
+	var x = main.inst
+	var sh = main.sheet
 	var cap := AudioEffectCapture.new()
 	cap.buffer_length = 1.0
 	AudioServer.add_bus_effect(0, cap)
-	main.uke.strum([0, 0, 0, 3])
+	x.strum(sh.lesson(0).events[0].frets)
 	await create_timer(0.4).timeout
 	var loud := 0.0
 	for v in cap.get_buffer(cap.get_frames_available()):
 		loud = maxf(loud, absf(v.x))
-	ok("扬声器真的出声", loud > 0.05, loud)
-	for i in Sheet.LESSONS.size():
-		var s := Sheet.lesson(i)
+	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+	ok(x.title + " 扬声器真的出声", loud > 0.05, loud)
+	for i in x.lessons.size():
+		var s: Dictionary = sh.lesson(i)
 		main.begin(s)
 		wait(0.3)
 		for e in s.events:
 			play(e.frets)
-		ok("全弹对 " + s.title, pr.marks.count("good") == s.events.size(), "%d/%d" % [pr.marks.count("good"), s.events.size()])
-	var soft := Sheet.lesson(1)
+		ok(x.title + " 全弹对 " + s.title, pr.marks.count("good") == s.events.size(), "%d/%d" % [pr.marks.count("good"), s.events.size()])
+	var soft: Dictionary = sh.lesson(1)
 	main.begin(soft)
 	wait(0.3)
 	for e in soft.events:
 		ear.strum(e.frets, false, 0.2)
 		wait(0.7)
-	ok("轻轻弹也听得到", pr.marks.count("good") == soft.events.size(), pr.marks.count("good"))
+	ok(x.title + " 轻轻弹也听得到", pr.marks.count("good") == soft.events.size(), pr.marks.count("good"))
 	for i in 200:
 		if main.state == main.RESULT:
 			break
 		await create_timer(0.02).timeout
-	ok("弹完出成绩", main.state == main.RESULT and main.result.get("score") == 100, main.result)
+	ok(x.title + " 弹完出成绩", main.state == main.RESULT and main.result.get("score") == 100, main.result)
+	main.begin(sh.lesson(0))
+	wait(3.0)
+	ok(x.title + " 不出声不会往下走", pr.idx == 0)
+	var total := 0
+	var miss := []
+	for i in x.lessons.size(): # 每课里该弹第一个音时，弹了课里别的音和和弦，都要听得出来
+		var s: Dictionary = sh.lesson(i)
+		var tried := [s.events[0].frets]
+		for e in s.events:
+			if e.frets in tried or tried.size() > 6:
+				continue
+			tried.append(e.frets)
+			main.begin(s)
+			wait(1.5) # 等上一下的余音过去
+			play(e.frets)
+			total += 1
+			if pr.idx > 0:
+				miss.append("%s 弹成 %s" % [x.label(s.events[0]), x.label(e)])
+	ok(x.title + " 弹错听得出来", total >= 5 and miss.is_empty(), "试了 %d 次，被当成对的：%s" % [total, miss])
+	main.go(main.IMPORT)
+	for t in ["C   Am\n你好 世界\nF   G7\n一二 三四", "1=C 4/4\n1 2 3 5 | 6 5 3 1 -"]:
+		main.box.text = t
+		main.start_import()
+		ok(x.title + " 导入后能练", main.state == main.PLAY and main.song.events.size() >= 8, main.draft.notes)
+		wait(0.3)
+		for e in main.song.events:
+			play(e.frets)
+		ok(x.title + " 导入的谱能弹对", pr.marks.count("good") == pr.marks.size(), "%d/%d" % [pr.marks.count("good"), pr.marks.size()])
+		main.go(main.IMPORT)
+	main.go(main.TUNE)
+	main.go(main.HOME)
 
-	main.begin(Sheet.lesson(0))
+
+## 尤克里里的细节：话说得对不对、跟节奏、导入、调音
+func details() -> void:
+	main.take("ukulele")
+	var sh = main.sheet
+	main.begin(sh.lesson(0))
 	wait(3.0)
 	ok("不出声不会往下走", pr.idx == 0 and pr.marks.count("") == pr.marks.size())
 	play([0, 0, 0, 0])
@@ -96,7 +148,7 @@ func run() -> void:
 	play([0, 0, 0, 3])
 	ok("改对后往下走", pr.idx == 1 and pr.marks[0] == "fixed", pr.note)
 
-	var s := Sheet.lesson(2)
+	var s: Dictionary = sh.lesson(2)
 	var r := along(s, 0.0)
 	ok("跟节奏准时", r.score >= 95, [r.score, pr.marks])
 	r = along(s, 0.25)
@@ -145,5 +197,3 @@ func run() -> void:
 	for i in 60:
 		ear.step(1.0 / 60.0)
 	print("听 1 秒声音耗时 %.1f 毫秒" % ((Time.get_ticks_usec() - t) / 1000.0))
-	print("全部通过" if bad == 0 else "失败 %d" % bad)
-	quit(mini(bad, 1))

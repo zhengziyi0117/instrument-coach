@@ -1,29 +1,26 @@
 extends RefCounted
-## 谱子：内置课程，以及把别人给的谱子读进来。
+## 谱子：内置课程，以及把别人给的谱子读进来，变成手上这件乐器的弹法。用法：Sheet.new(乐器).from_text(...)
 ## 统一格式 {title, bpm, meter, end, events, words, notes(提示)}，时间单位是拍。
-## event = {b, name 和弦名(单音为空), frets [4弦..1弦]，-1 不弹, fingers}；word = {b, text}
+## event = {b, name 和弦名(单音为空), frets, fingers}，frets 的意思见 instrument.gd；word = {b, text}
 
 const Chords := preload("res://chords.gd")
 const GUITAR := [64, 59, 55, 50, 45, 40] ## 吉他六根空弦的音高，从六线谱最上面一行往下
-const SIX := "吉他六线谱：和弦照弹，其余每下只留最高的音"
+## 认得的文字线谱：从上到下的弦名 → 空弦音高
+const TABS := {"AECG": [69, 64, 60, 67], "EBGDAE": GUITAR, "GDAE": [43, 38, 33, 28]}
+
+var inst: Node3D
+
+
+func _init(x: Node3D) -> void:
+	inst = x
+
 
 # ---------- 内置课程 ----------
-# 记法："[C]" 换和弦；"C4=一/2" 音=字/拍数；"_" 没有旋律音
-const COUNT := "_=一 _=二 _=三 _=四 "
-const STAR_A := "[C] C4=一 C4=闪 G4=一 G4=闪 [F] A4=亮 A4=晶 [C] G4=晶/2 [F] F4=满 F4=天 [C] E4=都 E4=是 [G7] D4=小 D4=星 [C] C4=星/2 "
-const STAR_B := "[C] G4=挂 G4=在 [F] F4=天 F4=上 [C] E4=放 E4=光 [G7] D4=明/2 [C] G4=好 G4=像 [F] F4=许 F4=多 [C] E4=小 E4=眼 [G7] D4=睛/2 "
-const LESSONS := [
-	{title = "C 和弦", about = "只按一根手指", bpm = 66, meter = 4, text = "[C] " + COUNT + COUNT + COUNT + COUNT},
-	{title = "两只老虎", about = "从头到尾一个 C 和弦", bpm = 88, meter = 4, text = "[C] C4=两 D4=只 E4=老 C4=虎 C4=两 D4=只 E4=老 C4=虎 E4=跑 F4=得 G4=快/2 E4=跑 F4=得 G4=快/2 G4=一/.5 A4=只/.5 G4=没/.5 F4=有/.5 E4=眼 C4=睛 G4=一/.5 A4=只/.5 G4=没/.5 F4=有/.5 E4=尾 C4=巴 C4=真 G3=奇 C4=怪/2 C4=真 G3=奇 C4=怪/2"},
-	{title = "换和弦", about = "C、F、G7 来回换", bpm = 60, meter = 4, text = "[C] " + COUNT + "[F] " + COUNT + "[C] " + COUNT + "[G7] " + COUNT + "[C] " + COUNT},
-	{title = "小星星 · 旋律", about = "一根一根弹单音", bpm = 72, meter = 4, melody = true, text = STAR_A + STAR_B + STAR_A},
-	{title = "小星星 · 弹唱", about = "三个和弦的完整歌曲", bpm = 72, meter = 4, text = STAR_A + STAR_B + STAR_A},
-	{title = "生日快乐", about = "三拍子，数 一二三", bpm = 84, meter = 3, text = "[C] _/2 _=祝/.75 _=你/.25 _=生 _=日 _=快 [G7] _=乐/2 _=祝/.75 _=你/.25 _=生 _=日 _=快 [C] _=乐/2 _=祝/.75 _=你/.25 _=生 _=日 _=快 [F] _=乐/2 _=祝/.75 _=你/.25 [C] _=生 _=日 _=快 _=乐/3"},
-]
+# 记法："[C]" 换和弦；"C4=一/2" 音=字/拍数，升降号写 "F#4"；"_" 没有旋律音
 
 
-static func lesson(i: int) -> Dictionary:
-	var src: Dictionary = LESSONS[i]
+func lesson(i: int) -> Dictionary:
+	var src: Dictionary = inst.lessons[i]
 	var out := blank(src.title, src.bpm, src.meter)
 	var b := 0.0
 	var spans := []
@@ -39,7 +36,7 @@ static func lesson(i: int) -> Dictionary:
 			out.words.append({b = b, text = tok.get_slice("=", 1)})
 		var note: String = tok.get_slice("=", 0)
 		if src.get("melody", false) and note != "_":
-			out.events.append(single(b, midi(note)))
+			out.events.append(inst.single(b, midi(note)))
 		b += d
 	out.end = ceilf(b)
 	if not src.get("melody", false):
@@ -48,44 +45,33 @@ static func lesson(i: int) -> Dictionary:
 
 
 static func midi(s: String) -> int:
-	return Chords.ROOT[s[0]] + 12 * (int(s[-1]) + 1)
+	return Chords.ROOT[s[0]] + s.count("#") - s.count("b") + 12 * (int(s[-1]) + 1)
 
 
 static func blank(title: String, bpm: float, meter: int) -> Dictionary:
 	return {title = title, bpm = float(bpm), meter = meter, end = 0.0, events = [], words = [], notes = []}
 
 
-## 每个和弦持续期间，每拍扫一下
-static func strums(song: Dictionary, spans: Array) -> void:
+## 每个和弦持续期间，每拍弹一下
+func strums(song: Dictionary, spans: Array) -> void:
 	for k in spans.size():
 		var till: float = spans[k + 1][0] if k + 1 < spans.size() else song.end
-		var c := Chords.find(spans[k][1])
+		var c: Dictionary = inst.find(spans[k][1])
 		var b: float = spans[k][0]
+		if c.is_empty():
+			var say := "%s弹不了 %s，已跳过" % [inst.title, spans[k][1]]
+			if not say in song.notes:
+				song.notes.append(say)
+			continue
 		while b < till - 0.01:
 			song.events.append({b = b, name = spans[k][1], frets = c.frets, fingers = c.fingers})
 			b += 1.0
 
 
-## 一个单音放到最顺手的位置：优先低把位，用 3、2、1 弦（4 弦是高音 G，弹旋律容易乱）
-static func single(b: float, pitch: int) -> Dictionary:
-	var fr := [-1, -1, -1, -1]
-	var fg := [0, 0, 0, 0]
-	var low := 99
-	for i in [3, 2, 1]:
-		var f: int = pitch - Chords.OPEN[i]
-		if f >= 0 and f < low:
-			low = f
-			fr = [-1, -1, -1, -1]
-			fr[i] = f
-			fg = [0, 0, 0, 0]
-			fg[i] = clampi(f if f <= 4 else (f - 1) % 4 + 1, 0, 4)
-	return {b = b, name = "", frets = fr, fingers = fg}
-
-
 # ---------- 导入文字谱 ----------
 
 ## per：每个和弦弹几拍；0 表示按歌词字数算。easy：允许换到好按的调
-static func from_text(text: String, per := 4, easy := false) -> Dictionary:
+func from_text(text: String, per := 4, easy := false) -> Dictionary:
 	var out := blank("我的谱子", 72, 4)
 	var spans := []
 	var tune := {} # 吉他谱、简谱里的旋律 {拍: 音高}
@@ -104,12 +90,17 @@ static func from_text(text: String, per := 4, easy := false) -> Dictionary:
 		if row.size():
 			tab.append(row)
 			if tab.size() == (6 if tab[0][0] == "E" else 4): # 吉他谱最上面是 E 弦
-				if tab.size() == 4 and tab.any(func(r): return not r[0] in "GCEA"):
-					out.notes.append("第 %d 行附近的四线谱不是尤克里里的定弦，已跳过" % no)
+				var kind := "".join(tab.map(func(r): return r[0]))
+				if kind == "GCEA": # 有人把四线谱倒着写
+					tab.reverse()
+					kind = "AECG"
+				if not TABS.has(kind):
+					out.notes.append("第 %d 行附近的线谱，定弦 %s 不认识，已跳过" % [no, kind])
 				else:
-					b = add_tab(out, tab, b, tune, hits)
-					if tab.size() == 6 and not SIX in out.notes:
-						out.notes.append(SIX)
+					b = add_tab(out, tab, b, tune, hits, kind)
+					var say := "%s：和弦照弹，其余每下只留最高的音" % {"AECG": "尤克里里谱", "EBGDAE": "吉他谱", "GDAE": "贝斯谱"}[kind]
+					if kind != inst.tab and not say in out.notes:
+						out.notes.append(say)
 				tab = []
 				pending = "" # 写在谱子上面的和弦名，谱子里已经有了
 			continue
@@ -140,6 +131,7 @@ static func from_text(text: String, per := 4, easy := false) -> Dictionary:
 		easy = false
 	elif spans.size():
 		var n := easiest(spans)
+		easy = easy or spans.any(func(p): return inst.find(p[1]).is_empty()) # 有弹不了的，只好换调
 		var to := spans.map(func(p): return [p[0], Chords.up(p[1], n)])
 		if n and easy:
 			spans = to
@@ -156,8 +148,9 @@ static func from_text(text: String, per := 4, easy := false) -> Dictionary:
 	var moved := place(out, tune, easy) if tune else (easiest(hits) if easy else 0)
 	for h in hits:
 		var name: String = Chords.up(h[1], moved) if moved % 12 else h[1]
-		var c := Chords.find(name)
-		out.events.append({b = h[0], name = name, frets = c.frets, fingers = c.fingers})
+		var c: Dictionary = inst.find(name)
+		if c:
+			out.events.append({b = h[0], name = name, frets = c.frets, fingers = c.fingers})
 	out.events.sort_custom(func(x, y): return x.b < y.b)
 	if out.events.is_empty():
 		out.notes.push_front("没有找到和弦、线谱或简谱")
@@ -165,8 +158,8 @@ static func from_text(text: String, per := 4, easy := false) -> Dictionary:
 
 
 ## 升降几个半音最好按。省不了两成力气就不动
-static func easiest(spans: Array) -> int:
-	var cost := func(n: int) -> int: return spans.reduce(func(sum, p): return sum + Chords.hard(Chords.up(p[1], n)), 0)
+func easiest(spans: Array) -> int:
+	var cost := func(n: int) -> int: return spans.reduce(func(sum, p): return sum + inst.hard(Chords.up(p[1], n)), 0)
 	var best := 0
 	var low: float = cost.call(0) * 0.8
 	for n in [-1, 1, -2, 2, -3, 3, -4, 4, -5, 5, 6]:
@@ -176,15 +169,18 @@ static func easiest(spans: Array) -> int:
 	return best
 
 
-## 旋律 {拍: 音高} 变成单音：整体移八度，让最多的音落在 C4–G5，剩下的单独折回来。
-## easy 时可以移任意个半音，挑升降号最少、最靠近琴头的。返回移了多少
-static func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
+## 旋律 {拍: 音高} 变成单音：整体移八度，让最多的音落在这件乐器顺手的音区，剩下的单独折回来。
+## easy 时可以移任意个半音，挑升降号最少、最好按的。返回移了多少
+func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
 	var shift := 0
 	var top := []
+	var all := tune.values()
+	easy = easy or inst.keyed and all.any(func(p): return not range(p % 12, 128, 12).any(inst.can)) # 琴上根本没有这个音，只好换调
 	for s in range(-48, 49, 1 if easy else 12):
-		var fit: int = tune.values().filter(func(p): return p + s >= 60 and p + s <= 79).size()
-		var plain: int = tune.values().filter(func(p): return (p + s) % 12 in Chords.ROOT.values()).size()
-		var near: int = tune.values().filter(func(p): return p + s >= 60 and p + s <= 72).size() if easy else 0 # 前三格
+		var to := all.map(func(p): return p + s)
+		var fit := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[1] and inst.can(p)).size()
+		var plain := to.filter(func(p): return p % 12 in Chords.ROOT.values()).size()
+		var near := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[0] + 12).size() if easy else 0 # 低把位
 		var rank := [fit, plain, near, int(s % 12 == 0), -absi(s)]
 		if rank > top:
 			top = rank
@@ -192,17 +188,18 @@ static func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
 	var folded := 0
 	for b in tune:
 		var p: int = tune[b] + shift
-		if p < 60 or p > 81:
+		if not inst.can(p):
 			folded += 1
-		while p < 60 or p > 81:
-			p += 12 if p < 60 else -12
-		out.events.append(single(b, p))
+			var near := range(128).filter(inst.can)
+			near.sort_custom(func(x, y): return [int((x - p) % 12 != 0), absi(x - p)] < [int((y - p) % 12 != 0), absi(y - p)]) # 先找同名的音，没有就最近的
+			p = near[0]
+		out.events.append(inst.single(b, p))
 	if shift % 12:
 		out.notes.append("换了调，要跟原曲一起弹就别换")
 	elif easy:
 		out.notes.append("这个调已经够好按了，没有换")
 	if folded:
-		out.notes.append("有 %d 个音超出尤克里里音域，移了八度" % folded)
+		out.notes.append("有 %d 个音%s弹不出来，换成了最近的" % [folded, inst.title])
 	return shift
 
 
@@ -260,7 +257,7 @@ static func over(chords: String, words: String) -> String:
 	return out
 
 
-static func add_line(out: Dictionary, spans: Array, line: String, b: float, per: int, no: int) -> float:
+func add_line(out: Dictionary, spans: Array, line: String, b: float, per: int, no: int) -> float:
 	# 拆成 [和弦, 后面的歌词] 段
 	var parts := []
 	var chord := ""
@@ -340,8 +337,8 @@ static func tab_row(line: String) -> Array:
 	return [s[0].to_upper(), body]
 
 
-## 四线谱直接照弹；六线谱（吉他）三个音以上凑得成和弦的放进 hits，其余每下只留最高音放进 tune
-static func add_tab(out: Dictionary, rows: Array, b: float, tune: Dictionary, hits: Array) -> float:
+## 是这件乐器自己的线谱就照弹；别的乐器的，三个音以上凑得成和弦的放进 hits，其余每下只留最高音放进 tune
+func add_tab(out: Dictionary, rows: Array, b: float, tune: Dictionary, hits: Array, kind: String) -> float:
 	var wide := 0
 	for r in rows:
 		wide = maxi(wide, r[1].length())
@@ -379,8 +376,8 @@ static func add_tab(out: Dictionary, rows: Array, b: float, tune: Dictionary, hi
 			beats = ceili(found.size() / 2.0 / beats) * beats
 		for f in found:
 			var at := b + maxf(0.0, snappedf(float(f[0] - c0 - lead) / maxi(1, span - lead) * beats, 0.25))
-			if rows.size() == 6:
-				var ps: Array = f[1].keys().map(func(i): return GUITAR[i] + f[1][i])
+			if kind != inst.tab:
+				var ps: Array = f[1].keys().map(func(i): return TABS[kind][i] + f[1][i])
 				var name := Chords.named(ps) if ps.size() > 2 else ""
 				if name:
 					hits.append([at, name])
@@ -389,12 +386,12 @@ static func add_tab(out: Dictionary, rows: Array, b: float, tune: Dictionary, hi
 						at += 0.25
 					tune[at] = ps.max()
 				continue
-			var fr := [-1, -1, -1, -1]
+			var fr: Array = inst.none()
 			for i in f[1]:
-				fr["GCEA".find(rows[i][0])] = f[1][i]
-			var fg := Chords.assign(fr.map(func(v): return maxi(v, 0)))
-			if fr.count(-1) == 3:
-				fg = fr.map(func(v): return clampi(v if v <= 4 else (v - 1) % 4 + 1, 0, 4) if v > 0 else 0)
+				fr[rows.size() - 1 - i] = f[1][i]
+			var fg := Chords.assign(fr)
+			if inst.is_single(fr):
+				fg = range(fr.size()).map(func(i): return inst.finger(i, fr[i]) if fr[i] > 0 else 0)
 			out.events.append({b = at, name = "", frets = fr, fingers = fg})
 		b += beats
 	return b
@@ -536,8 +533,8 @@ static func from_ocr(words: Array) -> String:
 
 # ---------- 导入 MIDI ----------
 
-## 取最像主旋律的一轨，每个时刻留最高音，移到尤克里里弹得到的音区
-static func from_midi(d: PackedByteArray, title := "MIDI", easy := false) -> Dictionary:
+## 取最像主旋律的一轨，每个时刻留最高音，移到这件乐器弹得到的音区
+func from_midi(d: PackedByteArray, title := "MIDI", easy := false) -> Dictionary:
 	var out := blank(title, 90, 4)
 	if d.size() < 14 or d.slice(0, 4).get_string_from_ascii() != "MThd":
 		out.notes.append("这不是 MIDI 文件")

@@ -1,17 +1,74 @@
-extends "res://parts.gd"
+extends "res://instrument.gd"
 ## 尤克里里（音乐会型，有效弦长 38 厘米）。局部坐标：原点在琴桥，
 ## x 指向琴头，y 指向 4 弦（抱琴时朝上），z 从面板朝外。
 
 const L := 0.380
 const TOP := 0.0055 ## 指板表面 z
 const HOLE := 0.100
-## 四根弦：空弦音高、录音偏低多少音分（实测，用来校准）
-const OPEN := [67, 60, 64, 69]
-const CENTS := [-5.0, -30.0, -30.0, -14.0]
 
-var _strings: Array[ShaderMaterial] = []
-var _amp := [0.0, 0.0, 0.0, 0.0]
-var _wavs := []
+
+func _init() -> void:
+	title = "尤克里里"
+	open = [67, 60, 64, 69] # 高音 G 定弦
+	names = ["4 弦", "3 弦", "2 弦", "1 弦"]
+	tones = ["G", "C", "E", "A"]
+	lead = [3, 2, 1] # 4 弦是高音 G，弹旋律容易乱
+	tab = "AECG"
+	sounds = [["res://assets/uke/067.wav", 66.95], ["res://assets/uke/060.wav", 59.70], ["res://assets/uke/064.wav", 63.70], ["res://assets/uke/069.wav", 68.86]] # 音高是实测的
+	table = {
+		"C": ["0003", "0003"], "C7": ["0001", "0001"], "Cmaj7": ["0002", "0002"], "Cm": ["0333", "0111"],
+		"D": ["2220", "1230"], "Dm": ["2210", "2310"], "D7": ["2223", "1112"], "Dm7": ["2213", "2314"],
+		"Eb": ["0331", "0341"], "E": ["4442", "2341"], "Em": ["0432", "0321"], "E7": ["1202", "1203"], "Em7": ["0202", "0102"],
+		"F": ["2010", "2010"], "Fm": ["1013", "1024"], "F7": ["2310", "2310"], "Fmaj7": ["2413", "2413"], "F#m": ["2120", "2130"],
+		"G": ["0232", "0132"], "Gm": ["0231", "0231"], "G7": ["0212", "0213"], "Gmaj7": ["0222", "0111"],
+		"A": ["2100", "2100"], "Am": ["2000", "2000"], "A7": ["0100", "0100"], "Am7": ["0000", "0000"],
+		"Bb": ["3211", "3211"], "B": ["4322", "3211"], "Bm": ["4222", "3111"], "B7": ["2322", "1211"],
+	}
+	lessons = [
+		{title = "C 和弦", about = "只按一根手指", bpm = 66, meter = 4, text = "[C] " + COUNT.repeat(4)},
+		{title = "两只老虎", about = "从头到尾一个 C 和弦", bpm = 88, meter = 4, text = TIGER},
+		{title = "换和弦", about = "C、F、G7 来回换", bpm = 60, meter = 4, text = "[C] " + COUNT + "[F] " + COUNT + "[C] " + COUNT + "[G7] " + COUNT + "[C] " + COUNT},
+		{title = "小星星 · 旋律", about = "一根一根弹单音", bpm = 72, meter = 4, melody = true, text = STAR},
+		{title = "小星星 · 弹唱", about = "三个和弦的完整歌曲", bpm = 72, meter = 4, text = STAR},
+		{title = "生日快乐", about = "三拍子，数 一二三", bpm = 84, meter = 3, text = HAPPY},
+	]
+
+
+## 在前 7 品里找跨度不超过 4 格、最好按的一个
+func shape(root: int, kind: Array) -> Dictionary:
+	var want: Array = kind.map(func(i): return posmod(root + i, 12))
+	var best := []
+	var cost := 1e9
+	for a in 8: for b in 8: for c in 8: for d in 8:
+		var fr := [a, b, c, d]
+		var got := {}
+		var ok := true
+		for i in 4:
+			var pc: int = (open[i] + fr[i]) % 12
+			ok = ok and pc in want
+			got[pc] = true
+		if not ok or got.size() < mini(want.size(), 4):
+			continue
+		var down := fr.filter(func(f): return f > 0)
+		var span: int = down.max() - down.min() if down.size() else 0
+		if span > 3:
+			continue
+		var v: float = span * 1.5 + (down.max() if down.size() else 0) + down.size() * 0.6
+		if v < cost:
+			cost = v
+			best = fr
+	return {frets = best, fingers = Chords.assign(best)} if best.size() else {}
+
+
+## 琴颈横在下半屏：琴头在左、1 弦在上，和自己低头看琴一样
+func view(where: String, top := 0) -> Array:
+	if where == "play":
+		return [Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)), Vector3(0.310 if top <= 9 else 0.270, -0.0290, 0.266)), 23.5]
+	if where == "tune":
+		return [Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)), Vector3(0.38, -0.040, 0.42)), 30.0]
+	var t := Transform3D(Basis(), Vector3(0.10, -0.30, 1.25)).looking_at(Vector3(0.10, 0.0, 0.0), Vector3(0.75, 0.66, 0))
+	t.origin -= t.basis.x * 0.27
+	return [t, 30.0]
 
 
 static func fret_x(n: int) -> float:
@@ -23,62 +80,11 @@ static func string_y(i: int, x: float) -> float:
 
 
 ## 按弦的位置：贴近品丝但不压在上面
-static func press_point(i: int, fret: int) -> Vector3:
-	var x := lerpf(fret_x(fret - 1), fret_x(fret), 0.60)
+func spot(i: int, f: int) -> Vector3:
+	if f <= 0:
+		return Vector3(L + 0.006, string_y(i, L), 0.008)
+	var x := lerpf(fret_x(f - 1), fret_x(f), 0.60)
 	return Vector3(x, string_y(i, x), TOP + 0.001)
-
-
-func _ready() -> void:
-	build()
-	hall(0.55, 0.10)
-	for n in ["067", "060", "064", "069"]:
-		var w: AudioStreamWAV = load("res://assets/uke/%s.wav" % n)
-		w.loop_mode = AudioStreamWAV.LOOP_DISABLED # 录音文件自带无效循环点，不关掉会一播就停、完全没声
-		_wavs.append(w)
-
-
-func wood(tex: String, tint: Color, rough: float, coat: float) -> StandardMaterial3D:
-	var m := mat(tint, rough, 0.0, coat)
-	m.albedo_texture = load("res://assets/uke/" + tex)
-	return m
-
-
-## 把一圈轮廓按 [内缩, z] 逐层叠起来封顶封底，得到带倒角的板子。木纹顺着琴颈
-func loft(line: PackedVector2Array, layers: Array, m: Material, parent: Node3D = self) -> MeshInstance3D:
-	if Geometry2D.is_polygon_clockwise(line):
-		line.reverse()
-	var n := line.size()
-	var rings := []
-	for l in layers:
-		var ring: Array[Vector3] = []
-		for i in n:
-			var t := (line[(i + 1) % n] - line[(i + n - 1) % n]).normalized()
-			var p: Vector2 = line[i] - Vector2(t.y, -t.x) * l[0]
-			ring.append(Vector3(p.x, p.y, l[1]))
-		rings.append(ring)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var put := func(v: Vector3) -> void:
-		st.set_uv(Vector2(v.y + v.z, v.x) * 3.2)
-		st.add_vertex(v)
-	for k in rings.size() - 1:
-		st.set_smooth_group(0)
-		for i in n:
-			var a: Vector3 = rings[k][i]
-			var b: Vector3 = rings[k][(i + 1) % n]
-			var c: Vector3 = rings[k + 1][(i + 1) % n]
-			var d: Vector3 = rings[k + 1][i]
-			for v in [a, c, b, a, d, c]:
-				put.call(v)
-	st.set_smooth_group(-1)
-	var tri := Geometry2D.triangulate_polygon(line)
-	for i in range(0, tri.size(), 3):
-		for j in [0, 2, 1]:
-			put.call(rings[-1][tri[i + j]])
-		for j in [0, 1, 2]:
-			put.call(rings[0][tri[i + j]])
-	st.generate_normals()
-	return add(st.commit(), m, Vector3.ZERO, Vector3.ZERO, parent)
 
 
 func body_line() -> PackedVector2Array:
@@ -88,11 +94,7 @@ func body_line() -> PackedVector2Array:
 	c.add_point(Vector2(0.070, 0.066), Vector2(-0.022, 0), Vector2(0.018, 0))
 	c.add_point(Vector2(0.120, 0.079), Vector2(-0.018, 0), Vector2(0.032, 0))
 	c.add_point(Vector2(0.170, 0), Vector2(0, 0.052))
-	var half := c.tessellate(5, 2.0)
-	var out := half.duplicate()
-	for i in range(half.size() - 2, 0, -1):
-		out.append(Vector2(half[i].x, -half[i].y))
-	return out
+	return mirror(c.tessellate(5, 2.0))
 
 
 func build() -> void:
@@ -157,57 +159,5 @@ func build() -> void:
 		knob.radius = 0.0075
 		knob.height = 0.021
 		add(knob, cream, peg + out * 0.019, Vector3(0, 0, PI / 2)).scale = Vector3(1, 1, 0.55)
-	# 会振动、响的时候发亮的弦
-	var sh := Shader.new()
-	sh.code = """shader_type spatial;
-uniform float amp = 0.0;
-uniform float len = 0.38;
-uniform vec3 hue : source_color = vec3(1.0, 0.72, 0.30);
-void vertex() { VERTEX.x += amp * 0.0016 * sin(3.14159 * (VERTEX.y / len + 0.5)) * sin(TIME * 95.0); }
-void fragment() { ALBEDO = vec3(0.92, 0.90, 0.84); ROUGHNESS = 0.3; EMISSION = hue * amp * 1.6; }"""
 	for i in 4:
-		var a := Vector3(0, string_y(i, 0), 0.0100)
-		var b := Vector3(L, string_y(i, L), 0.0084)
-		var c := CylinderMesh.new()
-		c.top_radius = 0.00055
-		c.bottom_radius = 0.00055
-		c.height = a.distance_to(b)
-		c.rings = 24
-		c.radial_segments = 8
-		var m := ShaderMaterial.new()
-		m.shader = sh
-		add(c, m, (a + b) / 2).quaternion = Quaternion(Vector3.UP, (b - a).normalized())
-		_strings.append(m)
-
-
-## 让一根弦发亮并振动（听到用户弹了它）
-func shine(i: int, hue: Color) -> void:
-	_amp[i] = 1.0
-	_strings[i].set_shader_parameter("hue", hue)
-
-
-## 拨响一根弦
-func pluck(i: int, fret: int, vel := 0.6) -> void:
-	shine(i, Color(1.0, 0.72, 0.30))
-	sound("s%d" % i, _wavs[i], pow(2.0, (fret - CENTS[i] / 100.0) / 12.0), linear_to_db(vel) - 5.0)
-
-
-## 预备拍：手掌捂住弦的「嚓」一声
-func tick() -> void:
-	for i in 4:
-		sound("s%d" % i, _wavs[i], 1.6, -17.0)
-		damp("s%d" % i, 0.035)
-
-
-## 从 4 弦到 1 弦依次拨响
-func strum(frets: Array) -> void:
-	for i in 4:
-		if frets[i] >= 0:
-			pluck(i, frets[i])
-			await get_tree().create_timer(0.016).timeout
-
-
-func _process(delta: float) -> void:
-	for i in 4:
-		_amp[i] *= exp(-delta * 3.0)
-		_strings[i].set_shader_parameter("amp", _amp[i])
+		string(Vector3(0, string_y(i, 0), 0.0100), Vector3(L, string_y(i, L), 0.0084))
