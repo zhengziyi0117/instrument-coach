@@ -109,7 +109,7 @@ func heard(hit: Dictionary) -> void:
 		var s: Dictionary = j.strings[i]
 		lamps[i] = s.state
 		if s.state != "off":
-			inst.shine(i, GOOD if s.state == "good" else (SOSO if s.state == "weak" else BAD))
+			inst.shine(i, GOOD if s.state == "good" else (SOSO if s.state in ["weak", "more"] else BAD))
 		if s.state in ["open", "wrong"] and (e.frets[i] > 0 or inst.keyed):
 			var key := "%s 的 %s" % [name, inst.names[i]]
 			stats.slips[key] = stats.slips.get(key, 0) + 1
@@ -145,6 +145,8 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 		for i in lamps.size():
 			if j.strings[i].state == "weak":
 				out.tip = ("%s没怎么响，再用点力" if inst.keyed else "%s有点闷，看看是不是被旁边的手指碰到了") % inst.names[i]
+			elif j.strings[i].state == "more":
+				out.tip = "%s不用弹，扫弦时让过它" % inst.names[i]
 		if out.tip == "" and idx + 1 < song.events.size() and not follow:
 			var next: Dictionary = song.events[idx + 1]
 			out.tip = ("下一个 %s：%s" if next.frets != e.frets else "继续弹 %s：%s") % [inst.label(next), inst.how(next)]
@@ -198,9 +200,9 @@ func step(delta: float) -> void:
 				inst.strum(song.events[idx].frets)
 				note = {text = inst.label(song.events[idx]), tip = inst.how(song.events[idx]), col = INK}
 			idx += 1
-		if not demo: # 声音要弹完 0.3 秒左右才判得出来，过了这段还没有就算漏掉
+		if not demo: # 声音要弹完 0.3 秒左右（低音乐器 0.5 秒）才判得出来，过了这段还没有就算漏掉
 			for i in idx:
-				if marks[i] == "" and b - song.events[i].b > 0.45 + 0.35 * speed * song.bpm / 60.0:
+				if marks[i] == "" and b - song.events[i].b > 0.45 + (0.18 + inst.window / 12000.0) * speed * song.bpm / 60.0:
 					marks[i] = "miss"
 					note = {text = "漏了一下，没关系，接着来", tip = "跟不上就把速度调慢", col = SOSO}
 	elif idx < n:
@@ -421,7 +423,7 @@ func neck() -> void:
 	var e: Dictionary = song.events[clampi(idx - (1 if (demo or follow) and b >= 0.0 else 0), 0, song.events.size() - 1)]
 	for i in (0 if inst.keyed else lamps.size()):
 		var y := at_fret(i, 0).y
-		var col: Color = {"good": GOOD, "weak": SOSO, "open": BAD, "wrong": BAD}.get(lamps[i], Color(1, 1, 1, 0.25)) if _flash > 0.0 else Color(1, 1, 1, 0.25)
+		var col: Color = {"good": GOOD, "weak": SOSO, "more": SOSO, "open": BAD, "wrong": BAD}.get(lamps[i], Color(1, 1, 1, 0.25)) if _flash > 0.0 else Color(1, 1, 1, 0.25)
 		pill(Rect2(10, y - 15, 92, 30), Color(0.10, 0.06, 0.04, 0.72), 15)
 		draw_circle(Vector2(26, y), 8, col)
 		say(Vector2(44, y + 6), "%s %s" % [inst.names[i], inst.tones[i]], 18, PAPER)

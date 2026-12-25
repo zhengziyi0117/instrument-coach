@@ -1,15 +1,30 @@
 extends SceneTree
 ## 识别自检：用真实录音拼出弹对和弹错的声音，看判得准不准。
-## godot --headless --path . --quit-after 60 -s test_ear.gd [-- 乐器 种子]   默认 ukulele 1
+## godot --headless --path . --quit-after 60 -s test_ear.gd [-- 乐器 种子 低切]   默认 ukulele 1 0
+## 低切：模拟听不到低音的麦克风，写 200 就是 200 Hz 以下越低越弱，MacBook 自带的大约是这样
 
 var inst: Node3D
 var ear
 var rng := RandomNumberGenerator.new()
 var bank := {}
+var cut := 0.0
 
 
 func _init() -> void:
 	run.call_deferred()
+
+
+## 低切：每低一个八度，弱 12 分贝
+func thin(x: PackedFloat32Array) -> PackedFloat32Array:
+	var a := 1.0 / (1.0 + TAU * cut / 48000.0)
+	for k in (2 if cut > 0.0 else 0):
+		var y := 0.0
+		var was := 0.0
+		for i in x.size():
+			y = a * (y + x[i] - was)
+			was = x[i]
+			x[i] = y
+	return x
 
 
 func one(frets: Array, before: Array) -> Dictionary:
@@ -18,7 +33,7 @@ func one(frets: Array, before: Array) -> Dictionary:
 	var cb := func(r): got.append(r)
 	ear.struck.connect(cb)
 	var x := PackedFloat32Array()
-	x.resize(int(48000 * 1.05))
+	x.resize(int(48000 * (1.05 + (inst.window - 2048) / 12000.0))) # 窗越长，越晚才判得出来
 	var add := func(fr: Array, at: float, g: float, till: float) -> void:
 		var d := []
 		var gs := []
@@ -33,6 +48,7 @@ func one(frets: Array, before: Array) -> Dictionary:
 	add.call(before, 0.12, 0.8, 0.5)
 	add.call(frets, 0.62, 1.0, 9.0)
 	var noise := rng.randf_range(0.0008, 0.004)
+	x = thin(x)
 	for i in x.size():
 		x[i] += rng.randf_range(-noise, noise)
 	for i in range(0, x.size(), 800):
@@ -45,11 +61,12 @@ func run() -> void:
 	var arg := OS.get_cmdline_user_args()
 	inst = load("res://%s.gd" % (arg[0] if arg.size() else "ukulele")).new()
 	rng.seed = int(arg[1]) if arg.size() > 1 else 1
+	cut = float(arg[2]) if arg.size() > 2 else 0.0
 	ear = load("res://ear.gd").new()
 	ear.offline = true
 	ear.use(inst)
 	var names := ["C", "F", "G7", "Am", "G", "Em", "Dm", "D", "A", "A7", "D7", "E7", "Bb", "C7", "Cmaj7", "Bm"].filter(func(c): return not inst.find(c).is_empty() and not inst.is_single(inst.find(c).frets))
-	var n := {good = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], other = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0]}
+	var n := {good = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], other = [0, 0], more = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0]}
 	var tally := func(k: String, ok: bool) -> void:
 		n[k][1] += 1
 		n[k][0] += int(ok)
@@ -86,6 +103,15 @@ func run() -> void:
 			h = one(bad, prev)
 			if h.has("peaks"):
 				tally.call("slip", not ear.judge(h, fr).ok)
+		if fr[0] < 0 and not inst.keyed: # 最粗那根不用弹的弦也扫到了：不算弹错，更不能赖别的弦
+			var more := fr.duplicate()
+			more[0] = 0
+			var h := one(more, prev)
+			if h.has("peaks"):
+				var j: Dictionary = ear.judge(h, fr)
+				tally.call("more", j.ok)
+				if not j.ok:
+					misses.append("多扫了 %s 却判错 %s %s" % [inst.names[0], name, j])
 		var o: String = names[rng.randi() % names.size()]
 		if inst.find(o).frets != inst.find(name).frets:
 			var h := one(inst.find(o).frets, prev)
@@ -147,11 +173,11 @@ func run() -> void:
 			fr[i] = 0
 			var x := PackedFloat32Array()
 			x.resize(9600)
-			x.append_array(ear.render(fr, false, 1.0, 0.0, fr.map(func(_f): return d)))
+			x.append_array(thin(ear.render(fr, false, 1.0, 0.0, fr.map(func(_f): return d))))
 			for k in x.size():
 				x[k] += rng.randf_range(-0.002, 0.002)
 			var got: Array = tune.call(x)
-			if got.is_empty() or got.any(func(m): return absf((m - inst.open[i]) * 100.0 - d) > 10.0):
+			if got.is_empty() or got.any(func(m): return absf((m - inst.open[i]) * 100.0 - d) > (15.0 if cut else 10.0)): # 听不到基音时靠泛音，粗弦的泛音天生偏高几音分
 				off_key += 1
 	# 说话：音高一直滑的一串谐波，每秒 4 个字，共 10 秒。调音器不该有反应
 	ghost[0] = 0
@@ -169,8 +195,10 @@ func run() -> void:
 			talk[w * 12000 + i] = v * 0.06 * pow(sin(PI * i / 12000.0), 2.0)
 	var said: Array = tune.call(talk)
 	print(inst.title + "  调音测偏 %d/%d  说话时调音器误读 %d 帧，误当拨弦 %d 次" % [off_key, inst.open.size() * 2, said.size(), ghost[0]])
-	var label := {good = "弹对了判对", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", other = "弹成别的和弦能发现", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
+	var label := {good = "弹对了判对", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", other = "弹成别的和弦能发现", more = "多扫一根弦不算错", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
 	for k in label:
+		if n[k][1] == 0:
+			continue
 		print("%-14s %d/%d" % [label[k], n[k][0], n[k][1]])
 	for m in misses.slice(0, 10):
 		print("  ", m)

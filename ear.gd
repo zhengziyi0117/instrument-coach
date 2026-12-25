@@ -7,6 +7,7 @@ signal struck(result: Dictionary) ## 拨弦后约 0.2 秒给出 {peaks, before, 
 const DEC := 4 ## 先降到约 12 kHz，这些乐器的基音都够用
 const SKIP := 0.045 ## 秒，跳过拨弦瞬间的噪声
 const LATENCY := 0.05 ## 秒，声卡延迟。跟节奏时总说你「晚了」就调大
+const OVER := [0, 12, 19, 24, 28, 31] ## 一根弦除了基音还会响这些泛音，高几个半音
 const PURE := 0.8 ## 0..1，声音要多像弦才算数。说话被当成琴声就调大，拨了弦没反应就调小
 
 var inst: Node3D ## 正在听哪件乐器
@@ -24,6 +25,7 @@ var _carry := PackedFloat32Array()
 var _clock := 0 ## 已处理的降采样样本数
 var _hits: Array = [] ## 等待分析的拨弦时刻
 var _env: Array = [] ## 最近若干个 10 毫秒块的响度
+var _highs: Array = [] ## 同样 8 块的高频响度
 var _quiet := 0.001 ## 自适应底噪
 var _last := -99999
 var _string := -99999 ## 最近一次确实是拨弦的时刻
@@ -112,17 +114,30 @@ func feed(x: PackedFloat32Array) -> void:
 		if from < 0:
 			continue
 		var e := 0.0
+		var h := 0.0
 		for i in range(from, from + block): # 滤掉 180 Hz 以下，空调声、碰桌子不算拨弦
 			_hp = 0.91 * (_hp + _ring[i] - _prev)
 			_prev = _ring[i]
 			e += _hp * _hp
+			_mid = 0.6 * (_mid + _hp - _prev_hp) # 再滤两道，只剩拨弦那一下的脆响
+			_prev_hp = _hp
+			_top = 0.35 * (_top + _mid - _prev_mid)
+			_prev_mid = _mid
+			h += _top * _top
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
-			_last = _done
-			_hits.append(_done - block)
+		h = sqrt(h / block)
+		if _env.size() >= 8 and e > _quiet * 3.0 and _done - _last > r * 0.13 * N / 2048.0:
+			var hit: bool = e > _env.min() * 2.0 + _quiet * 1.5
+			if N > 2048: # 低音弦余音长，自己还会一起一伏，光看响度会漏也会多；高频只在拨的那一刻跳
+				hit = h > _highs.min() * (1.3 if hit else 1.8)
+			if hit:
+				_last = _done
+				_hits.append(_done - block)
 		_env.append(e)
+		_highs.append(h)
 		if _env.size() > 8:
 			_env.pop_front()
+			_highs.pop_front()
 		_quiet = minf(_quiet * 1.0005, clampf(e, 0.0003, 0.002)) # 变安静时立刻跟下去；涨得慢且有上限，否则一直弹会把琴声当成底噪
 		level = maxf(level * 0.93, clampf(inverse_lerp(-60.0, -8.0, linear_to_db(e + 0.00001)), 0.0, 1.0))
 	if _ring.size() > N * 5:
@@ -146,10 +161,14 @@ func feed(x: PackedFloat32Array) -> void:
 var _done := 0
 var _hp := 0.0
 var _prev := 0.0
+var _mid := 0.0
+var _prev_hp := 0.0
+var _top := 0.0
+var _prev_mid := 0.0
 
 
 ## 频谱里的尖峰 → {MIDI 半音: 强度}，最强的为 1。不在半音附近的不要。
-## pure：最强 8 个尖峰占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
+## pure：最强的几个尖峰（一根弦算两个，至少 8 个）占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
 func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 	var mag := spectrum(x)
 	var out := {}
@@ -179,7 +198,7 @@ func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 		if mag[k] > mag[k - 1] and mag[k] >= mag[k + 1]:
 			tops.append(mag[k - 1] * mag[k - 1] + mag[k] * mag[k] + mag[k + 1] * mag[k + 1])
 	tops.sort()
-	out["pure"] = tops.slice(-8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
+	out["pure"] = tops.slice(-8 if inst.keyed else -maxi(8, inst.open.size() * 2)).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
 	return out
 
 
@@ -233,7 +252,7 @@ func spectrum(x: PackedFloat32Array) -> PackedFloat32Array:
 # ---------- 判定 ----------
 
 ## 对照应该按的品格，逐根弦给结论。frets 里 -1 表示这根弦不弹。
-## 返回 {ok, strings: [{state, fret}], heard}；state："good" 对 / "open" 没按实，响的是空弦 / "wrong" 按错格 / "weak" 没怎么响 / "off" 不用弹
+## 返回 {ok, strings: [{state, fret}], heard}；state："good" 对 / "open" 没按实，响的是空弦 / "wrong" 按错格 / "weak" 没怎么响 / "off" 不用弹 / "more" 不用弹却响了
 func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	if inst.is_single(frets):
 		return judge_note(hit, frets)
@@ -247,25 +266,39 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	for p in pk:
 		if p is String or pk[p] < 0.16 or p > open.max() + 15:
 			continue
-		if p in want or p - 12 in want or p - 19 in want or p - 24 in want:
+		if OVER.any(func(h): return p - h in want): # 该响的音，或者它的泛音
+			continue
+		if p < 48 and minf(pk.get(p + 12, 0.0), pk.get(p + 19, 0.0)) < 0.04: # 100 赫兹上下没有泛音的，是琴箱自己在嗡，不是弦
 			continue
 		extra.append(p)
 	extra.sort_custom(func(a, b): return pk[a] > pk[b])
-	# 多出来的音归到最可能的那根弦：先看是不是某根该按的弦在响空弦，再看是不是按偏了
+	var two := func(p: int) -> float: return pk.get(p, 0.0) + pk.get(p + 12, 0.0) # 连八度一起比，不容易被别的弦的泛音骗
+	for i in open.size(): # 不用弹的弦也扫到了：按得没错，提醒一声就行。除非那个音更像是某根该按的弦在响空弦
+		if frets[i] >= 0 or inst.keyed:
+			continue
+		var rest := extra.filter(func(p): return not p - open[i] in OVER or range(open.size()).any(func(k): return frets[k] > 0 and p == open[k] and two.call(p) > two.call(want[k])))
+		if rest.size() < extra.size():
+			st[i] = {state = "more", fret = 0}
+			extra = rest
+	# 多出来的音归到最可能的那根弦：先看是不是某根该按的弦在响空弦（低音弦可能只听得到泛音），再看是不是按偏了
+	var from := [] # 已经找到的，响着的空弦
 	for p in extra:
+		if from.any(func(q): return p - q in OVER):
+			continue
 		var best := -1
 		var far := 99
 		for i in open.size():
-			if frets[i] > 0 and p == open[i] and st[i].state == "good":
+			var f: int = p - open[i]
+			if frets[i] > 0 and st[i].state == "good" and (f == 0 or f in [12, 19] and pk.get(open[i], 0.0) > pk.get(want[i], 0.0)):
 				best = i
 				far = 0
+				from.append(open[i])
 				break
-			var f: int = p - open[i]
 			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
 				best = i
 				far = absi(f - frets[i])
 		if best >= 0:
-			var f: int = p - open[best]
+			var f: int = 0 if far == 0 else p - open[best]
 			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f}
 	for i in open.size():
 		if st[i].state == "good" and pk.get(want[i], 0.0) < 0.045:
@@ -303,8 +336,10 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 		for p in fresh:
 			if fresh[p] == top:
 				got = p
-		if fresh.get(got - 12, 0.0) > top * 0.12: # 八度泛音有时比基音还响
-			got -= 12
+		for d in [12, 19]: # 泛音有时比基音还响；笔记本麦克风听不到低音弦的基音，就靠它别的泛音认
+			if got - d >= inst.open.min() and OVER.any(func(h): return fresh.get(got - d + h, 0.0) > top * 0.12 and not h - d in OVER):
+				got -= d
+				break
 		ok = got == want
 	var f: int = got - inst.open[i]
 	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
