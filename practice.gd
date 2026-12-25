@@ -75,6 +75,8 @@ func prompt() -> void:
 	note = {text = inst.how(song.events[idx]), tip = "", col = INK}
 	if virtual:
 		note.tip = "虚拟琴：单音直接点那个键；和弦先点亮每个键，再按空格。回车可以自动弹对" if inst.keyed else "虚拟琴：点指板按弦，空格扫弦；单音直接点要弹的位置。回车可以自动弹对"
+		if song.events.all(func(e): return inst.is_single(e.frets)): # 全是单音，用不着说和弦怎么弹
+			note.tip = "虚拟琴：点圆圈标的位置就会响。回车可以自动弹对"
 	elif not follow:
 		note.tip = "弹对了会自动往下走，不用着急"
 
@@ -139,7 +141,7 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 	if j.ok:
 		var out := {text = ["对了", "漂亮", "就是这个声音", "很好"][stats.tries % 4], tip = "", col = GOOD}
 		if mark == "early":
-			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再扫", col = SOSO}
+			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再弹", col = SOSO}
 		elif mark == "late":
 			out = {text = "弹对了，晚了一点", tip = "手提前抬起来准备", col = SOSO}
 		for i in lamps.size():
@@ -235,7 +237,7 @@ func result() -> Dictionary:
 	elif swap and stats.swaps[swap] > 2.5 and inst.keyed:
 		out.advice = "%s 换得最慢，用了 %.1f 秒。先不出声，只练眼睛和手找到下一个键。" % [swap, stats.swaps[swap]]
 	elif swap and stats.swaps[swap] > 2.5:
-		out.advice = "%s 换得最慢，用了 %.1f 秒。先不扫弦，只练手指来回放。" % [swap, stats.swaps[swap]]
+		out.advice = "%s 换得最慢，用了 %.1f 秒。先不出声，只练手指来回放。" % [swap, stats.swaps[swap]]
 	elif out.score >= 90:
 		out.advice = "很稳。试试「跟节奏」，或者把速度调快一点。" if not follow else "很稳，把速度再调快一点试试。"
 	else:
@@ -348,6 +350,8 @@ func lane() -> void:
 		var col: Color = {"": INK, "good": GOOD, "fixed": GOOD, "early": SOSO, "late": SOSO, "wrong": BAD, "miss": Color(INK, 0.35)}[mark]
 		var y := 160.0
 		if tab:
+			if e.name and (i == 0 or song.events[i - 1].name != e.name):
+				say(Vector2(x, 93), e.name, 18, INK, 1, bold)
 			for s in n:
 				if e.frets[s] >= 0:
 					y = low - s * gap
@@ -387,7 +391,7 @@ func callout() -> void:
 	if e.name:
 		var big := 76 if e.name.length() < 4 else 50
 		say(Vector2(32, 190), e.name, big, INK, 0, bold)
-		say(Vector2(40 + bold.get_string_size(e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, big).x, 190), "和弦", 20, Color(INK, 0.75)) # 不写清楚会和「3 弦 C」这种弦名搞混
+		say(Vector2(40 + bold.get_string_size(e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, big).x, 190), "根音" if inst.is_single(e.frets) else "和弦", 20, Color(INK, 0.75)) # 不写清楚会和「3 弦 C」这种弦名搞混
 	else:
 		for i in e.frets.size():
 			if e.frets[i] >= 0:
@@ -425,7 +429,7 @@ func neck() -> void:
 		pill(Rect2(10, y - 15, 92, 30), Color(0.10, 0.06, 0.04, 0.72), 15)
 		draw_circle(Vector2(26, y), 8, col)
 		say(Vector2(44, y + 6), "%s %s" % [inst.names[i], inst.tones[i]], 18, PAPER)
-	for f in range(1, 1 if inst.keyed else 11):
+	for f in range(1, 1 if inst.keyed else inst.top_fret + 1):
 		var x := at_fret(1, f).x
 		if x < 1270:
 			say(Vector2(x, 706), "第 %d 格" % f if f <= 3 else str(f), 16, Color(PAPER, 0.85), 1)

@@ -199,7 +199,7 @@ func where(p: int) -> String:
 	for i in open.size():
 		if p >= open[i] and (best < 0 or open[i] > open[best]):
 			best = i
-	return "" if best < 0 else names[best] + ("空弦" if p == open[best] else "第 %d 格" % (p - open[best]))
+	return "比%s空弦还低的音" % names[0] if best < 0 else names[best] + ("空弦" if p == open[best] else "第 %d 格" % (p - open[best]))
 
 
 # ---------- 声音 ----------
