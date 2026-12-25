@@ -392,7 +392,8 @@ func add_tab(out: Dictionary, rows: Array, b: float, tune: Dictionary, hits: Arr
 			var fg := Chords.assign(fr)
 			if inst.is_single(fr):
 				fg = range(fr.size()).map(func(i): return inst.finger(i, fr[i]) if fr[i] > 0 else 0)
-			out.events.append({b = at, name = "", frets = fr, fingers = fg})
+			var ps: Array = inst.pitches(fr).filter(func(p): return p >= 0)
+			out.events.append({b = at, name = Chords.named(ps) if ps.size() > 2 else "", frets = fr, fingers = fg}) # 一起弹的凑得成和弦就叫和弦名，不然画面上只写得出一根弦
 		b += beats
 	return b
 
