@@ -260,18 +260,26 @@ func at_fret(i: int, f: int) -> Vector2:
 	return cam.unproject_position(inst.to_global(inst.spot(i, f)))
 
 
-func _gui_input(ev: InputEvent) -> void:
-	if not (virtual and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.position.y > 380):
-		return
-	var best := [-1, -1]
+## 屏幕上这一点是 [第几位, 第几格]，点空了返回空
+func under(at: Vector2) -> Array:
+	var best: Array = inst.touch(cam.project_ray_origin(at), cam.project_ray_normal(at))
+	if best:
+		return best
 	var far := 60.0
 	for i in inst.open.size():
 		for f in (1 if inst.keyed else inst.top_fret + 1):
-			var d: float = at_fret(i, f).distance_to(ev.position)
+			var d: float = at_fret(i, f).distance_to(at)
 			if d < far:
 				far = d
 				best = [i, f]
-	if best[0] < 0:
+	return best
+
+
+func _gui_input(ev: InputEvent) -> void:
+	if not (virtual and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.position.y > 380):
+		return
+	var best := under(ev.position)
+	if best.is_empty():
 		return
 	if idx < song.events.size() and inst.is_single(song.events[idx].frets):
 		var fr: Array = inst.none()

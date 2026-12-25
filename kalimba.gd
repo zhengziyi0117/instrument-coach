@@ -92,6 +92,13 @@ func build() -> void:
 	c.add_point(Vector2(-0.133, 0), Vector2.ZERO, Vector2(0, 0.050))
 	c.add_point(Vector2(-0.100, 0.0690), Vector2(-0.026, 0), Vector2(0.040, 0))
 	c.add_point(Vector2(0.026, 0.0670), Vector2(-0.040, 0), Vector2(0.022, 0))
+## 整根琴键都点得中，不用非点在圆圈上
+func touch(from: Vector3, dir: Vector3) -> Array:
+	var p := from + dir * (TIP - from.z) / dir.z
+	var i := roundi(8 - p.y / GAP)
+	return [i, 0] if i in range(17) and p.x < 0.0 and p.x > -reach(i) else []
+
+
 	c.add_point(Vector2(0.053, 0), Vector2(0, 0.052))
 	loft(mirror(c.tessellate(5, 2.0)), [[0.006, -0.0645], [0.002, -0.0630], [0.0, -0.0590], [0.0, TOP - 0.005], [0.0015, TOP - 0.0015], [0.005, TOP]], koa)
 	for r in [[0.0170, dark, -0.0001, 0.0], [0.0142, wood("body.jpg", Color(0.42, 0.27, 0.16), 0.8, 0.0), 0.0, 0.0], [0.0133, mat(Color(0.006, 0.004, 0.003), 1.0), 0.0001, -0.0008]]: # 音孔：斜着看，上沿露出一点板子的厚度
