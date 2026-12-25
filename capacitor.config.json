@@ -1,0 +1,6 @@
+{
+  "appId": "app.instrumentcoach",
+  "appName": "乐器陪练",
+  "webDir": "dist",
+  "android": { "adjustMarginsForEdgeToEdge": "auto" }
+}

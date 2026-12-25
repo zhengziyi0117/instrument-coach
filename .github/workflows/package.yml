@@ -1,81 +1,52 @@
 name: 打包
-# 需要的时候手动点：Actions › 打包 › Run workflow。先自检，通过才打包，成品放在 Releases
+# 代码推到 main 就自动跑：先自检，通过才打包安卓 APK，成品放在 Releases。也可以手动点 Run workflow
 on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
-    inputs:
-      note:
-        description: 这次更新了什么（可以不填）
 
 permissions:
   contents: write
 
 concurrency: package
 
-env:
-  GODOT: 4.7.2
-
 jobs:
-  check: # 每件乐器一台机器，挤在一起要跑四分多钟
+  apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      matrix:
-        k: [ukulele, guitar, bass, kalimba, piano]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - &godot
-        name: 装 Godot
-        run: |
-          cd "$RUNNER_TEMP"
-          at=https://github.com/godotengine/godot/releases/download/$GODOT-stable
-          for f in Godot_v$GODOT-stable_linux.x86_64.zip Godot_v$GODOT-stable_export_templates.tpz SHA512-SUMS.txt; do
-            curl -fsSLO --retry 3 "$at/$f" &
-          done
-          wait
-          sha512sum -c --ignore-missing --strict SHA512-SUMS.txt
-          unzip -q Godot_*_linux.x86_64.zip
-          sudo mv Godot_*_linux.x86_64 /usr/local/bin/godot
-          to=~/.local/share/godot/export_templates/$GODOT.stable
-          mkdir -p "$to"
-          unzip -qj Godot_*_export_templates.tpz templates/macos.zip templates/version.txt -d "$to"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - run: npm ci
 
       - name: 自检
-        run: |
-          godot --headless --import
-          # 帧数用完会提前退出，退出码也是 0，所以还要看到最后那行字
-          run() {
-            local bad=1
-            timeout 300 godot --headless --quit-after "$1" -s "$2" -- ${{ matrix.k }} > "$2.log" 2>&1 && grep -qE '全部通过|听到拨弦' "$2.log" && bad=0
-            cat "$2.log"
-            return $bad
-          }
-          run 60 test_ear.gd & a=$!
-          run 60 test_sheet.gd
-          run 40000 test_game.gd
-          wait $a
-
-  mac:
-    needs: check
-    runs-on: ubuntu-latest # 在 Linux 上就能打 Mac 的包，免费额度只扣 Mac 机器的十分之一
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - *godot
+        run: npm test
 
       - name: 打包
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          v=$(TZ=Asia/Shanghai date +%Y.%-m%d).$GITHUB_RUN_NUMBER
-          echo "V=$v" >> "$GITHUB_ENV"
-          sed -i "s|version=\"1.0\"|version=\"$v\"|" export_presets.cfg
-          mkdir build
-          godot --headless --import
-          godot --headless --export-release macOS build/ukulele-coach-mac.zip
-          unzip -l build/ukulele-coach-mac.zip | grep -q 'Contents/MacOS/'
+          export VERSION=$(TZ=Asia/Shanghai date +%Y.%-m%d).$GITHUB_RUN_NUMBER
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "$KEYSTORE" | base64 -d > release.keystore
+          npm run apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs 乐器陪练.apk
+          mv 乐器陪练.apk "instrument-coach-$VERSION.apk"
 
       - name: 发布
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTE: ${{ inputs.note }}
-        run: gh release create "v$V" build/ukulele-coach-mac.zip --target "$GITHUB_SHA" --title "乐器陪练 $V" --notes "$NOTE" --generate-notes
+        run: gh release create "v$VERSION" "instrument-coach-$VERSION.apk" --target "$GITHUB_SHA" --title "乐器陪练 $VERSION" --generate-notes

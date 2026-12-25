@@ -1,0 +1,29 @@
+@import 'tailwindcss';
+@import 'konsta/react/theme.css';
+
+@theme {
+  --color-brand-primary: #0a7d75;
+}
+
+html, body, #root { height: 100%; }
+body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  font-family: system-ui, 'PingFang SC', 'Noto Sans SC', sans-serif;
+}
+
+/* 玻璃后面要有颜色才看得出是玻璃：几团很淡的光 */
+.scene {
+  background:
+    radial-gradient(60vmax 45vmax at 0% 0%, #bfe3da 0%, transparent 70%),
+    radial-gradient(55vmax 45vmax at 105% 35%, #ffe2c2 0%, transparent 70%),
+    radial-gradient(60vmax 50vmax at 20% 105%, #cfe0f7 0%, transparent 70%), #f3f6f5;
+}
+.dark { --color-primary: #1f9e92; } /* 原来的绿在黑底上太暗 */
+.dark .scene {
+  color: #fff;
+  background:
+    radial-gradient(60vmax 45vmax at 0% 0%, #0f4a43 0%, transparent 70%),
+    radial-gradient(55vmax 45vmax at 105% 35%, #4a2f16 0%, transparent 70%),
+    radial-gradient(60vmax 50vmax at 20% 105%, #17304f 0%, transparent 70%), #0b1211;
+}

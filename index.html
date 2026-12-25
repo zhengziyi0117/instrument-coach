@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#eef3f1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1211" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="./icon.svg" />
+    <title>乐器陪练</title>
+    <script>
+      // 深浅色跟着手机走。组件库认 dark 这个 class
+      const night = matchMedia('(prefers-color-scheme: dark)')
+      const paint = () => document.documentElement.classList.toggle('dark', night.matches)
+      night.addEventListener('change', paint)
+      paint()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,225 @@
+import { Button, Glass, Navbar, NavbarBackLink, Page, Segmented, SegmentedButton, Sheet, Stepper } from 'konsta/react'
+import { Mic, RotateCcw, Volume2 } from 'lucide-react'
+import { memo, useEffect, useReducer, useRef, useState } from 'react'
+import { listen, strum, tick } from './audio'
+import { range } from './chords'
+import { Diagram, HUE } from './Diagram'
+import { Ear } from './ear'
+import type { Instrument } from './instruments'
+import { Session, type Result } from './session'
+import type { Song } from './sheet'
+import { useSaved } from './store'
+
+const PX = 62 // 每拍宽度
+const HIT = 84 // 判定线 x
+const TONE = { plain: '', good: 'text-green-700 dark:text-green-400', soso: 'text-amber-700 dark:text-amber-400', bad: 'text-red-600 dark:text-red-400' }
+const MARK: Record<string, string> = { good: '#2fae55', fixed: '#2fae55', early: '#f08c00', late: '#f08c00', wrong: '#ff3b30', miss: '#8e8e93' }
+
+type Props = { song: Song; inst: Instrument; onBack: () => void; onDrill: (d: [string, string]) => void; onDone: (score: number, follow: boolean) => void }
+
+export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
+  const [follow, setFollow] = useSaved('follow', false)
+  const [speed, setSpeed] = useSaved('speed', 80)
+  const [round, again] = useReducer((n: number) => n + 1, 0)
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const [oops, setOops] = useState('')
+  const [deaf, setDeaf] = useState(false)
+  const [result, setResult] = useState<Result | null>(null)
+  const ear = useRef<Ear>(null!)
+  ear.current ??= new Ear(inst)
+  const game = useRef<Session>(null!)
+  const made = useRef('')
+  const run = `${round} ${follow}`
+  if (made.current !== run) {
+    made.current = run
+    game.current = new Session(song, inst, ear.current, follow, speed / 100, tick)
+  }
+  const s = game.current
+  s.speed = speed / 100
+  const lane = useRef<SVGGElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+
+  useEffect(() => { // 麦克风：进来就开，离开就关
+    let stop: (() => void) | undefined
+    let left = false
+    let last = performance.now()
+    ear.current.onHit = h => game.current.heard(h)
+    listen((x, rate) => {
+      if (x.some(v => v !== 0)) last = performance.now()
+      ear.current.feed(x, rate)
+    }).then(f => {
+      if (left) f()
+      else stop = f
+    }, e => setOops(e.message))
+    const watch = setInterval(() => setDeaf(!!stop && !document.hidden && performance.now() - last > 2500), 1000)
+    return () => {
+      left = true
+      clearInterval(watch)
+      stop?.()
+    }
+  }, [])
+
+  useEffect(() => { // 每帧往前走。谱子的位置直接改，画面有变化才重画
+    let id = 0
+    let was = performance.now()
+    let rev = -1
+    let over = false
+    let timer = 0
+    const frame = (now: number) => {
+      const g = game.current
+      g.step(Math.min(0.1, (now - was) / 1000))
+      was = now
+      lane.current?.setAttribute('transform', `translate(${HIT - g.b * PX} 0)`)
+      if (bar.current) bar.current.style.transform = `scaleX(${ear.current.level})`
+      if (g.rev !== rev) {
+        rev = g.rev
+        redraw()
+      }
+      if (g.over && !over) {
+        over = true
+        timer = window.setTimeout(() => {
+          const r = g.result()
+          setResult(r)
+          onDone(r.score, g.follow)
+        }, 900)
+      }
+      id = requestAnimationFrame(frame)
+    }
+    id = requestAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(id)
+      clearTimeout(timer)
+    }
+  }, [run])
+
+  const e = s.now
+  const next = s.next
+  const rest = song.events.length - s.idx
+  const note = oops ? { text: '听不到你弹', tip: oops, tone: 'bad' as const } : deaf ? { text: '没收到麦克风的声音', tip: '看看是不是别的应用在用麦克风，或者手机关了麦克风开关', tone: 'bad' as const } : s.note
+  const restart = () => {
+    setResult(null)
+    again()
+  }
+  const hear = () => {
+    s.mute(2.4)
+    strum(inst, e.frets)
+  }
+  const hands = [...new Set(song.events.flatMap(x => x.fingers))].filter(Boolean).sort()
+  return (
+    <Page colors={{ bgIos: 'bg-transparent' }} className="flex flex-col overflow-hidden pb-safe-3">
+      <Navbar title={<span className="block max-w-[58vw] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
+        right={<button aria-label="重来" onClick={restart} className="grid size-11 place-items-center"><RotateCcw className="size-5" /></button>} />
+      <Lane inner={lane} song={song} inst={inst} marks={s.marks.join()} idx={follow ? -1 : s.idx} count={follow && s.b < 0} />
+      <div className="flex items-baseline justify-between px-5 pt-3">
+        <p className="text-4xl font-bold">{inst.label(e)}</p>
+        <p className="opacity-60">{next ? `接下来 ${inst.label(next)}` : rest > 1 ? `还有 ${rest} 下` : '最后一下'}</p>
+      </div>
+      <div className="min-h-0 flex-1 px-5 py-2"><Diagram inst={inst} e={e} song={song} lamps={s.lamps} /></div>
+      {hands.length > 1 && <p className="flex justify-center gap-4 pb-2 text-[13px]">{hands.map(f => (
+        <span key={f} className="flex items-center gap-1.5"><i className="grid size-4.5 place-items-center rounded-full text-[11px] font-bold text-white not-italic" style={{ background: HUE[f] }}>{f}</i>{inst.fingers[f]}</span>
+      ))}</p>}
+      <Glass highlight={false} className="mx-4 min-h-24 rounded-3xl px-5 py-3">
+        <div aria-live="polite">
+          <p className={`text-lg leading-snug font-semibold ${TONE[note.tone]}`}>{note.text}</p>
+          {note.tip && <p className="pt-0.5 text-[15px] leading-snug opacity-75">{note.tip}</p>}
+        </div>
+      </Glass>
+      <div className="flex items-center gap-2 px-6 pt-3 text-[13px] opacity-70">
+        <Mic className="size-4 shrink-0" />
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-current/15"><div ref={bar} className="size-full origin-left rounded-full bg-green-600" style={{ transform: 'scaleX(0)' }} /></div>
+      </div>
+      <div className="flex items-center gap-3 px-4 pt-3">
+        <Segmented strong rounded className="flex-1">
+          <SegmentedButton active={!follow} onClick={() => setFollow(false)}>等我弹对</SegmentedButton>
+          <SegmentedButton active={follow} onClick={() => setFollow(true)}>跟节奏</SegmentedButton>
+        </Segmented>
+        {follow ? <Stepper rounded value={`${speed}%` as never} onMinus={() => setSpeed(Math.max(40, speed - 10))} onPlus={() => setSpeed(Math.min(150, speed + 10))} />
+          : <Button tonal rounded inline onClick={hear}><Volume2 className="me-1.5 size-5" />听一下</Button>}
+      </div>
+      <Sheet opened={!!result} className="w-full pb-safe-4" onBackdropClick={restart}>
+        {result && <Score r={result} title={song.title} onAgain={restart} onBack={onBack} onDrill={onDrill} />}
+      </Sheet>
+    </Page>
+  )
+}
+
+function Score({ r, title, onAgain, onBack, onDrill }: { r: Result; title: string; onAgain: () => void; onBack: () => void; onDrill: (d: [string, string]) => void }) {
+  const rows = Object.entries(r.chords).sort(([, a], [, b]) => a[0] / a[1] - b[0] / b[1]).slice(0, 5)
+  return (
+    <div className="px-6 pt-6">
+      <p className="opacity-65">{title}</p>
+      <p className="text-7xl font-bold">{r.score}<span className="ms-1 text-2xl">分</span></p>
+      <div className="space-y-2.5 py-4">
+        {rows.map(([name, [good, all]]) => (
+          <div key={name} className="flex items-center gap-3">
+            <span className="w-20 truncate font-semibold">{name}</span>
+            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full" style={{ width: `${(good / all) * 100}%`, background: good / all > 0.8 ? MARK.good : MARK.wrong }} /></div>
+            <span className="text-sm opacity-65">{all} 下对 {good} 下</span>
+          </div>
+        ))}
+      </div>
+      <p className="pb-5 leading-relaxed">{r.advice}</p>
+      <Button large rounded onClick={onAgain}>再来一遍</Button>
+      <div className="flex gap-3 pt-3">
+        {r.drill && <Button large rounded tonal onClick={() => onDrill(r.drill!)}>只练 {r.drill.join(' ⇄ ')}</Button>}
+        <Button large rounded tonal onClick={onBack}>选别的</Button>
+      </div>
+    </div>
+  )
+}
+
+/** 往左走的谱子。有单音就画线谱：弦一行一根，最细的在上；琴键按音高从下往上 */
+const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inner: React.Ref<SVGGElement>; song: Song; inst: Instrument; marks: string; idx: number; count: boolean }) {
+  const mark = marks.split(',')
+  const tab = inst.keyed || song.events.some(e => inst.isSingle(e.frets))
+  const n = inst.open.length
+  const order = range(n)
+  if (inst.keyed) order.sort((a, b) => inst.open[a] - inst.open[b])
+  const used = order.map((_, k) => k).filter(k => !inst.keyed || song.events.some(e => e.frets[order[k]] >= 0))
+  const [low, high] = [used[0], used.at(-1)!]
+  const gap = Math.min(20, 80 / Math.max(1, high - low))
+  const y = (k: number) => 112 - (k - low) * gap
+  const r = inst.keyed ? 12 : Math.min(12, gap * 0.55 + 1)
+  return (
+    <div className="relative mx-4 mt-2 h-40 overflow-hidden rounded-3xl bg-white/55 dark:bg-white/8">
+      <svg className="absolute inset-0 size-full" aria-hidden>
+        {tab && !inst.keyed && order.map(k => <line key={k} x1={0} x2="100%" y1={y(k)} y2={y(k)} stroke="currentColor" opacity={0.2} />)}
+        <line x1={HIT} x2={HIT} y1={tab ? 24 : 44} y2={128} stroke={HUE[0]} strokeWidth={3} strokeLinecap="round" opacity={0.6} />
+        <g ref={inner} transform={`translate(${HIT} 0)`}>
+          {range(0, song.end + 1, song.meter).map(b => <line key={b} x1={(b - 0.5) * PX} x2={(b - 0.5) * PX} y1={28} y2={122} stroke="currentColor" opacity={0.15} />)}
+          {song.events.map((e, i) => {
+            const now = i === idx
+            const fill = MARK[mark[i]] ?? (now ? HUE[0] : undefined)
+            const text = fill ? '#fff' : 'currentColor'
+            const x = e.b * PX
+            const named = e.name && song.events[i - 1]?.name !== e.name
+            let last = 999
+            let push = 0
+            return (
+              <g key={i}>
+                {named && <text x={x} y={tab ? 18 : 34} textAnchor="middle" fontSize={tab ? 14 : 22} fontWeight={700} fill="currentColor">{e.name}</text>}
+                {tab ? range(low, high + 1).filter(k => e.frets[order[k]] >= 0).map(k => {
+                  push = last - y(k) < r * 1.7 ? r * 1.8 - push : 0 // 两个键挨得近，上面那个往右错开，不然盖住字
+                  last = y(k)
+                  return (
+                    <g key={k} transform={`translate(${x + push} ${y(k)})`}>
+                      <circle r={now ? r + 2 : r} fill={fill ?? 'currentColor'} />
+                      <text y={r * 0.38} textAnchor="middle" fontSize={r * 1.15} fontWeight={700} className={fill ? 'fill-white' : 'fill-white dark:fill-black'}>{inst.keyed ? inst.tones[order[k]] : e.frets[order[k]]}</text>
+                    </g>
+                  )
+                }) : (
+                  <g transform={`translate(${x} 78)`}>
+                    <circle r={now ? 19 : 16} fill={fill ?? 'currentColor'} opacity={fill ? 1 : 0.14} />
+                    <path d="M0-7V6M-5 1.5 0 7 5 1.5" fill="none" stroke={text} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+                  </g>
+                )}
+              </g>
+            )
+          })}
+          {song.words.map((w, i) => <text key={i} x={w.b * PX} y={148} textAnchor="middle" fontSize={17} fill="currentColor">{w.text}</text>)}
+        </g>
+      </svg>
+      {count && <p className="absolute inset-x-0 top-1/3 ps-16 text-center text-xl font-semibold opacity-60">预备…</p>}
+    </div>
+  )
+})

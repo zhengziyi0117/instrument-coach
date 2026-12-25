@@ -1,0 +1,186 @@
+import { Clipboard } from '@capacitor/clipboard'
+import { Block, BlockTitle, Button, Dialog, DialogButton, Glass, List, ListInput, ListItem, Navbar, NavbarBackLink, Page, Segmented, SegmentedButton, Toggle } from 'konsta/react'
+import { ClipboardPaste, FileUp, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BAND, type Instrument, type Kind } from './instruments'
+import { fromText, fromTune, readMidi, type Tune } from './sheet'
+import type { Log, Saved, Src } from './store'
+
+const KINDS = Object.keys(BAND) as Kind[]
+const best = (logs: Log[], title: string) => {
+  const all = logs.filter(l => l.title === title).map(l => l.score)
+  return all.length ? <span className="font-semibold text-primary">{Math.max(...all)} 分</span> : undefined
+}
+
+/** 左右滑选乐器，下面是这件乐器的课程 */
+export function Lessons({ kind, setKind, logs, onPlay }: { kind: Kind; setKind: (k: Kind) => void; logs: Log[]; onPlay: (s: Src) => void }) {
+  const row = useRef<HTMLDivElement>(null)
+  const inst = BAND[kind]
+  const show = (k: Kind, behavior: ScrollBehavior) => { row.current!.children[KINDS.indexOf(k)].scrollIntoView({ behavior, inline: 'center', block: 'nearest' }) } // 新版 Chrome 会返回 Promise，不能当成 useEffect 的返回值
+  useEffect(() => show(kind, 'instant'), [])
+  const settle = () => {
+    const el = row.current!
+    const mid = el.scrollLeft + el.clientWidth / 2
+    const near = [...el.children].map(c => Math.abs((c as HTMLElement).offsetLeft + (c as HTMLElement).offsetWidth / 2 - mid))
+    const k = KINDS[near.indexOf(Math.min(...near))]
+    if (k !== kind) setKind(k)
+  }
+  const mine = logs.filter(l => l.kind === kind)
+  return (
+    <>
+      <h1 className="px-5 pt-safe-6 pb-3 text-3xl font-bold">今天练什么</h1>
+      <div ref={row} onScroll={settle} className="no-scrollbar relative flex snap-x snap-mandatory gap-3 overflow-x-auto px-[9vw] pb-3">
+        {KINDS.map(k => (
+          <button key={k} onClick={() => show(k, 'smooth')} aria-pressed={k === kind} className={`relative aspect-[72/46] w-[82vw] max-w-md shrink-0 snap-center overflow-hidden rounded-4xl shadow-lg transition duration-300 ${k === kind ? '' : 'scale-95 opacity-60'}`}>
+            <img src={`img/${k}.webp`} alt="" className="size-full object-cover" />
+            <Glass className="absolute bottom-3 left-3 rounded-full px-4 py-1.5 text-left">
+              <span className="text-[17px] font-semibold">{BAND[k].title}</span>
+              <span className="ms-2 text-sm opacity-75">{BAND[k].about}</span>
+            </Glass>
+          </button>
+        ))}
+      </div>
+      <BlockTitle>{inst.title}课程</BlockTitle>
+      <List strong inset>
+        {inst.lessons.map((l, i) => (
+          <ListItem key={l.title} link title={l.title} subtitle={<span className="opacity-60">{l.about}</span>} after={best(mine, l.title)} onClick={() => onPlay({ lesson: i })}
+            media={<span className="grid size-9 place-items-center rounded-full bg-primary/12 font-semibold text-primary">{i + 1}</span>} />
+        ))}
+      </List>
+    </>
+  )
+}
+
+export function Songs({ inst, songs, logs, setSongs, onImport, onPlay }: { inst: Instrument; songs: Saved[]; logs: Log[]; setSongs: (s: Saved[]) => void; onImport: () => void; onPlay: (s: Src) => void }) {
+  const [gone, setGone] = useState<Saved | null>(null)
+  return (
+    <>
+      <h1 className="px-5 pt-safe-6 text-3xl font-bold">我的琴谱</h1>
+      <p className="px-5 pt-1 opacity-65">点开会自动换成{inst.title}的弹法，换琴去「练习」</p>
+      <Block className="!my-5">
+        <Button large rounded onClick={onImport}><Plus className="me-1 size-5" />导入琴谱</Button>
+      </Block>
+      {songs.length ? (
+        <List strong inset>
+          {songs.map(s => (
+            <ListItem key={s.id} link chevron={false} title={s.title} subtitle={<span className="opacity-60">{s.tune ? 'MIDI 旋律' : s.text.replace(/^.*[:：].*$/gm, '').trim().slice(0, 18)}</span>} onClick={() => onPlay({ song: s.id })}
+              after={<>{best(logs, s.title)}<button aria-label={`删除${s.title}`} className="-my-2 -me-2 grid size-11 place-items-center opacity-50" onClick={e => {
+                e.stopPropagation()
+                setGone(s)
+              }}><Trash2 className="size-5" /></button></>} />
+          ))}
+        </List>
+      ) : <p className="px-8 pt-10 text-center opacity-55">还没有琴谱。<br />和弦谱、四线谱、六线谱、简谱、MIDI 都能导入。</p>}
+      <Dialog opened={!!gone} onBackdropClick={() => setGone(null)} title={`删除「${gone?.title}」？`} content="练习记录会留着。"
+        buttons={<><DialogButton onClick={() => setGone(null)}>取消</DialogButton><DialogButton strong onClick={() => {
+          setSongs(songs.filter(s => s !== gone))
+          setGone(null)
+        }}>删除</DialogButton></>} />
+    </>
+  )
+}
+
+const EXAMPLE = '歌名：小星星\n速度：72\n\nC       F   C\n一闪一闪亮晶晶\nF   C   G7  C\n满天都是小星星'
+
+export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () => void; onSave: (s: Saved) => void }) {
+  const [text, setText] = useState('')
+  const [tune, setTune] = useState<Tune>()
+  const [per, setPer] = useState(4)
+  const [easy, setEasy] = useState(false)
+  const [oops, setOops] = useState('')
+  const song = useMemo(() => (tune ? fromTune(inst, tune, easy) : fromText(inst, text, per, easy)), [inst, tune, text, per, easy])
+  const chords = [...new Set(song.events.map(e => e.name).filter(Boolean))]
+  const write = (t: string) => {
+    setTune(undefined)
+    setOops('')
+    setText(t)
+  }
+  const read = async (f?: File) => {
+    if (!f) return
+    write('')
+    const d = new Uint8Array(await f.arrayBuffer())
+    const name = f.name.replace(/\.[^.]*$/, '')
+    if (d[0] === 0x4d && d[1] === 0x54) { // MThd
+      try {
+        setTune(readMidi(d, name))
+      } catch (e) {
+        setOops((e as Error).message)
+      }
+      return
+    }
+    if (d.length > 400000 || d.slice(0, 200).includes(0)) return setOops('这不是文字谱，也不是 MIDI。图片暂时认不了，可以照着打字进来。')
+    let t = new TextDecoder().decode(d)
+    if (t.includes('\uFFFD')) t = new TextDecoder('gb18030').decode(d) // 老的中文 txt 常是 GBK 编码
+    write(/歌名|title/i.test(t) ? t : `歌名：${name}\n${t}`)
+  }
+  const ok = song.events.length > 0
+  return (
+    <Page colors={{ bgIos: 'bg-transparent' }} className="pb-10">
+      <Navbar title="导入琴谱" left={<NavbarBackLink onClick={onBack} />}
+        right={<Button rounded inline className="!px-5" disabled={!ok} onClick={() => onSave({ id: Date.now(), title: song.title, text, tune, per, easy })}>开始练</Button>} />
+      <Block className="!my-4 flex gap-3">
+        <Button tonal rounded large component="label"><FileUp className="me-1.5 size-5" />选文件<input type="file" hidden onChange={e => {
+          read(e.target.files?.[0])
+          e.target.value = ''
+        }} /></Button>
+        <Button tonal rounded large onClick={() => Clipboard.read().then(c => write(c.value), () => setOops('剪贴板里没有文字。先去复制谱子，再回来点粘贴。'))}><ClipboardPaste className="me-1.5 size-5" />粘贴</Button>
+      </Block>
+      <List strong inset className="!my-0">
+        <ListInput type="textarea" value={tune ? `♪ ${tune.title}\n${tune.notes.length} 个音` : text} readOnly={!!tune} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => write(e.target.value)} inputClassName="!h-64 resize-none leading-relaxed"
+          placeholder={"把谱子贴到这里，比如：\nC       F   C\n一闪一闪亮晶晶\n\n或者  [C]一闪一闪[F]亮晶[C]晶\n\n或者简谱（高音 1'，低音 5, ，半拍 5_）\n1=C 4/4\n1 1 5 5 | 6 6 5 -"} />
+      </List>
+      <div className="px-6 pt-3 text-[15px]" aria-live="polite">
+        {oops ? <p className="text-red-600 dark:text-red-400">{oops}</p>
+          : ok ? <>
+            <p className="font-semibold">《{song.title}》{chords.length ? chords.join(' ') : `单音旋律，${song.events.length} 个音`}，共 {song.end} 拍</p>
+            {song.notes.slice(0, 3).map(n => <p key={n} className="pt-1 opacity-65">{n}</p>)}
+          </>
+          : text.trim() ? <p className="opacity-65">还没认出内容。和弦要写成 C、Am、G7 这样，放在歌词上面一行，或者写成 [C] 夹在歌词里。</p>
+          : <p className="opacity-65">别的乐器的谱也行，会换成{inst.title}的弹法。没有谱？<button className="font-semibold text-primary" onClick={() => write(EXAMPLE)}>放个例子</button></p>}
+      </div>
+      <List strong inset>
+        {!tune && <ListItem title="每个和弦弹" after={
+          <Segmented strong className="w-52">
+            {([[4, '4 拍'], [2, '2 拍'], [0, '按字数']] as const).map(([v, t]) => <SegmentedButton key={v} active={per === v} onClick={() => setPer(v)}>{t}</SegmentedButton>)}
+          </Segmented>} />}
+        <ListItem label title="换好按的调" after={<Toggle checked={easy} onChange={() => setEasy(!easy)} />} />
+      </List>
+    </Page>
+  )
+}
+
+const day = (at: number) => {
+  const ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5)
+  return ago === 0 ? '今天' : ago === 1 ? '昨天' : new Date(at).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
+}
+
+export function HistoryTab({ logs, setLogs, can, onPlay }: { logs: Log[]; setLogs: (l: Log[]) => void; can: (l: Log) => boolean; onPlay: (l: Log) => void }) {
+  const [ask, setAsk] = useState(false)
+  const days = [...new Set(logs.map(l => day(l.at)))]
+  return (
+    <>
+      <div className="flex items-end justify-between px-5 pt-safe-6">
+        <h1 className="text-3xl font-bold">练习记录</h1>
+        {logs.length > 0 && <button className="min-h-11 px-2 text-primary" onClick={() => setAsk(true)}>清空</button>}
+      </div>
+      {logs.length ? <p className="px-5 opacity-65">练了 {new Set(logs.map(l => new Date(l.at).toDateString())).size} 天，一共 {logs.length} 遍</p>
+        : <p className="px-8 pt-16 text-center opacity-55">练完一首，成绩就会记在这里。</p>}
+      {days.map(d => (
+        <div key={d}>
+          <BlockTitle>{d}</BlockTitle>
+          <List strong inset>
+            {logs.filter(l => day(l.at) === d).map(l => (
+              <ListItem key={l.at} link={can(l)} title={l.title} onClick={() => can(l) && onPlay(l)} after={<span className="font-semibold text-primary">{l.score} 分</span>}
+                subtitle={<span className="opacity-60">{BAND[l.kind].title} · {new Date(l.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}{l.follow ? ' · 跟节奏' : ''}</span>} />
+            ))}
+          </List>
+        </div>
+      ))}
+      <Dialog opened={ask} onBackdropClick={() => setAsk(false)} title="清空练习记录？" content="清空后找不回来。"
+        buttons={<><DialogButton onClick={() => setAsk(false)}>取消</DialogButton><DialogButton strong onClick={() => {
+          setLogs([])
+          setAsk(false)
+        }}>清空</DialogButton></>} />
+    </>
+  )
+}
