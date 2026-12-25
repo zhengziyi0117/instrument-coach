@@ -48,6 +48,7 @@ func basics(x: Node3D) -> void:
 	for src in ["[C]一闪[F]亮晶[G7]晶[C]呀", "[E]a[B]b[C#m]c[A]d", "1=D 4/4\n1 1 5 5 6 6 5 - #4 b7 1' 5,", "e|-0-----0-|\nB|-1---1---|\nG|-0-0-----|\nD|-2-------|\nA|-3-------|\nE|---------|", "A|--0-3-|\nE|-0----|\nC|------|\nG|------|", "G|--2-|\nD|----|\nA|----|\nE|-0--|"]:
 		var s := sh.from_text(src)
 		eq("%s 转得过来 %s %s" % [x.title, src.left(12), s.notes], s.events.size() > 1 and s.events.all(func(e): return e.frets.any(func(f): return f >= 0)), true)
+	eq(x.title + " 吉他谱里弹不了的和弦会换调，不会悄悄丢掉", sh.from_text("e|-0-----0-|\nB|-0-0---0-|\nG|-1-------|\nD|-2-------|\nA|-2-------|\nE|-0-------|").events.size(), 3)
 	x.free()
 
 

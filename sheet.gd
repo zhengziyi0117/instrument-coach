@@ -59,13 +59,16 @@ func strums(song: Dictionary, spans: Array) -> void:
 		var c: Dictionary = inst.find(spans[k][1])
 		var b: float = spans[k][0]
 		if c.is_empty():
-			var say := "%s弹不了 %s，已跳过" % [inst.title, spans[k][1]]
-			if not say in song.notes:
-				song.notes.append(say)
+			if not cannot(spans[k][1]) in song.notes:
+				song.notes.append(cannot(spans[k][1]))
 			continue
 		while b < till - 0.01:
 			song.events.append({b = b, name = spans[k][1], frets = c.frets, fingers = c.fingers})
 			b += 1.0
+
+
+func cannot(name: String) -> String:
+	return "%s弹不了 %s，已跳过" % [inst.title, name]
 
 
 # ---------- 导入文字谱 ----------
@@ -125,13 +128,15 @@ func from_text(text: String, per := 4, easy := false) -> Dictionary:
 	if spans.is_empty() and out.events.is_empty() and tune.is_empty() and hits.is_empty():
 		b = add_jianpu(out, lines, tune)
 	out.end = maxf(b, 1.0)
+	var asked := easy
+	easy = easy or hits.any(func(h): return inst.find(h[1]).is_empty()) # 有弹不了的，只好换调
 	if spans.size() and (out.events.size() or tune.size() or hits.size()):
 		if easy:
 			out.notes.push_front("和弦和线谱混在一起，没有换调")
 		easy = false
 	elif spans.size():
 		var n := easiest(spans)
-		easy = easy or spans.any(func(p): return inst.find(p[1]).is_empty()) # 有弹不了的，只好换调
+		easy = easy or spans.any(func(p): return inst.find(p[1]).is_empty())
 		var to := spans.map(func(p): return [p[0], Chords.up(p[1], n)])
 		if n and easy:
 			spans = to
@@ -142,15 +147,19 @@ func from_text(text: String, per := 4, easy := false) -> Dictionary:
 				if not p[1] in seen:
 					seen.append(p[1])
 			out.notes.push_front("嫌难按？点「换好按的调」变成 " + " ".join(seen.slice(0, 6)))
-		elif easy:
+		elif asked:
 			out.notes.push_front("这个调已经够好按了，没有换")
 	strums(out, spans)
-	var moved := place(out, tune, easy) if tune else (easiest(hits) if easy else 0)
+	var moved := place(out, tune, easy, hits) if tune else (easiest(hits) if easy else 0)
+	if moved % 12 and not tune:
+		out.notes.append("换了调，要跟原曲一起弹就别换")
 	for h in hits:
 		var name: String = Chords.up(h[1], moved) if moved % 12 else h[1]
 		var c: Dictionary = inst.find(name)
 		if c:
 			out.events.append({b = h[0], name = name, frets = c.frets, fingers = c.fingers})
+		elif not cannot(name) in out.notes:
+			out.notes.append(cannot(name))
 	out.events.sort_custom(func(x, y): return x.b < y.b)
 	if out.events.is_empty():
 		out.notes.push_front("没有找到和弦、线谱或简谱")
@@ -170,8 +179,8 @@ func easiest(spans: Array) -> int:
 
 
 ## 旋律 {拍: 音高} 变成单音：整体移八度，让最多的音落在这件乐器顺手的音区，剩下的单独折回来。
-## easy 时可以移任意个半音，挑升降号最少、最好按的。返回移了多少
-func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
+## easy 时可以移任意个半音，挑升降号最少、最好按的；hits 是跟着一起移的和弦，先保证它们弹得出来。返回移了多少
+func place(out: Dictionary, tune: Dictionary, easy: bool, hits := []) -> int:
 	var shift := 0
 	var top := []
 	var all := tune.values()
@@ -181,7 +190,8 @@ func place(out: Dictionary, tune: Dictionary, easy: bool) -> int:
 		var fit := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[1] and inst.can(p)).size()
 		var plain := to.filter(func(p): return p % 12 in Chords.ROOT.values()).size()
 		var near := to.filter(func(p): return p >= inst.home[0] and p <= inst.home[0] + 12).size() if easy else 0 # 低把位
-		var rank := [fit, plain, near, int(s % 12 == 0), -absi(s)]
+		var full := hits.filter(func(h): return inst.find(Chords.up(h[1], s)).size()).size()
+		var rank := [full, fit, plain, near, int(s % 12 == 0), -absi(s)]
 		if rank > top:
 			top = rank
 			shift = s
