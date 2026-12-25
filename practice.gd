@@ -33,6 +33,7 @@ var fingers := [] ## 虚拟琴上现在按着的品格
 var stats := {}
 var note := {text = "", tip = "", col = INK}
 var lamps := []
+var span := [0, 0] ## 谱子上从第几位画到第几位
 var _tries := 0
 var _since := 0.0 ## 从上一个音弹对到现在的秒数
 var _hush := 0.0 ## 自己放声音时，不听
@@ -43,6 +44,9 @@ var _over := false
 
 func open(s: Dictionary) -> void:
 	song = s
+	# 键乐器有几十个键，全画进来会挤成一团，只留这首用到的那一段
+	var used := range(inst.open.size()).filter(func(i): return not inst.keyed or s.events.any(func(e): return e.frets[i] >= 0))
+	span = [used[0], used[-1]]
 	restart()
 	on = true
 	visible = true
@@ -325,7 +329,7 @@ func lane() -> void:
 	draw_rect(Rect2(252, 74, 1028, 210), Color(1, 1, 1, 0.55))
 	var n: int = inst.open.size()
 	var low := 200.0 if n < 5 else 212.0
-	var gap := minf(30.0, (low - 110.0) / (n - 1)) # 最粗的弦（最低的键）在最下，和低头看琴一致
+	var gap := minf(30.0, (low - 110.0) / maxi(1, span[1] - span[0])) # 最粗的弦（最低的键）在最下，和低头看琴一致
 	var ball := 15.0 if inst.keyed else clampf(gap * 0.5 + 1.0, 10.0, 15.0)
 	if tab and not inst.keyed:
 		for i in n:
@@ -348,9 +352,16 @@ func lane() -> void:
 		var col: Color = {"": INK, "good": GOOD, "fixed": GOOD, "early": SOSO, "late": SOSO, "wrong": BAD, "miss": Color(INK, 0.35)}[mark]
 		var y := 160.0
 		if tab:
+			var last := 999.0
 			for s in n:
 				if e.frets[s] >= 0:
-					y = low - s * gap
+					y = low - (s - span[0]) * gap
+					if last - y < ball * 1.4: # 两个键挨得近，上面那个往右错开，和五线谱一样，不然盖住字
+						last = 999.0
+						x += ball * 1.8
+					else:
+						last = y
+						x = HIT + (e.b - b) * PX
 					draw_circle(Vector2(x, y), ball + 2.0 if now else ball, col)
 					say(Vector2(x, y + ball * 0.47), inst.tones[s] if inst.keyed else str(e.frets[s]), int(ball * (1.05 if inst.keyed else 1.33)), PAPER, 1, bold)
 		else:
