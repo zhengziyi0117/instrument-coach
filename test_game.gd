@@ -64,7 +64,7 @@ func run() -> void:
 	quit(mini(bad, 1))
 
 
-## 每件乐器：扬声器真的出声，每课都能弹对，轻轻弹也听得到，不出声不往下走，弹错听得出来，导入的谱能练，调音能开
+## 每件乐器：扬声器真的出声，每课都能弹对，轻轻弹也听得到，不出声不往下走，弹错听得出来，跟节奏不误报早晚，导入的谱能练，调音能开
 func tour(k: String) -> void:
 	main.take(k)
 	main.go(main.HOME)
@@ -118,6 +118,8 @@ func tour(k: String) -> void:
 			if pr.idx > 0:
 				miss.append("%s 弹成 %s" % [x.label(s.events[0]), x.label(e)])
 	ok(x.title + " 弹错听得出来", total >= 5 and miss.is_empty(), "试了 %d 次，被当成对的：%s" % [total, miss])
+	var r := along(sh.lesson(1), 0.0) # 余音自己一起一伏，不能当成又弹了一下
+	ok(x.title + " 跟节奏准时", r.score >= 95, [r.score, pr.marks])
 	main.go(main.IMPORT)
 	for t in ["C   Am\n你好 世界\nF   G7\n一二 三四", "1=C 4/4\n1 2 3 5 | 6 5 3 1 -"]:
 		main.box.text = t

@@ -139,12 +139,14 @@ func feed(x: PackedFloat32Array) -> void:
 					_hits[-1][1] = _done - block
 		elif e > _quiet * 3.0:
 			var hit: bool = e > _env.min() * 2.0 + _quiet * 1.5
-			if N > 2048: # 低音弦余音长，自己还会一起一伏，光看响度会漏也会多；高频只在拨的那一刻跳
-				hit = h > _highs.min() * (1.3 if hit else 1.8)
+			var at := _done - block
+			if N > 2048: # 低音弦余音长，一个周期比 10 毫秒还长，响度和高频都会一跳一跳的；真拨了弦，高频会连着两块都高
+				hit = minf(h, _highs[-1]) > _highs.min() * (1.4 if hit else 1.6)
+				at -= block
 			if hit:
 				_last = _done
 				_loud = h
-				_hits.append([_done - block, _done - block])
+				_hits.append([at, at])
 		_env.append(e)
 		_highs.append(h)
 		if _env.size() > 8:
@@ -288,7 +290,7 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 		if p >= 48 and p < 60 and pk[p] < 0.25 and not inst.keyed and (over.call(p + 12, all) or pk.get(p + 12, 0.0) < pk[p] * 0.2): # 200 赫兹上下：不响，又看不出有自己的八度，是琴箱和旁边的弦跟着嗡
 			continue
 		extra.append(p)
-	extra.sort_custom(func(a, b): return pk[a] > pk[b])
+	extra.sort() # 从低到高看，先认出基音，再把它的泛音划掉
 	var two := func(p: int) -> float: return pk.get(p, 0.0) + pk.get(p + 12, 0.0) # 连八度一起比，不容易被别的弦的泛音骗
 	for i in open.size(): # 不用弹的弦也扫到了：按得没错，提醒一声就行。除非那个音更像是某根该按的弦在响空弦，或者按偏了一格
 		if frets[i] >= 0 or inst.keyed:
@@ -321,6 +323,7 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 				far = absi(f - frets[i])
 		if best >= 0:
 			st[best] = {state = "wrong", fret = p - open[best]}
+			from.append(p)
 	for i in open.size():
 		# 110 赫兹以下笔记本麦克风基本听不到，看它的泛音有没有响
 		if st[i].state == "good" and (OVER.slice(0, 3) if want[i] < 45 else [0]).all(func(h): return pk.get(want[i] + h, 0.0) < 0.045):
@@ -464,8 +467,9 @@ func render(frets: Array, up: bool, gain: float, gap: float, detune := [], gains
 		var o := int(order * gap * 48000.0)
 		order += 1
 		var g: float = gain * (gains[i] if gains else 1.0) * 0.22
-		for j in mini(out.size() - o, int((src.size() - 2) / rate)):
+		var long := mini(out.size() - o, int((src.size() - 2) / rate))
+		for j in long:
 			var q := j * rate
 			var n := int(q)
-			out[o + j] += (src[n] + (src[n + 1] - src[n]) * (q - n)) * g
+			out[o + j] += (src[n] + (src[n + 1] - src[n]) * (q - n)) * g * minf(1.0, (long - j) / 7200.0) # 结尾渐弱，一刀切断会「啪」一声，被当成又弹了一下
 	return out
