@@ -336,7 +336,7 @@ func guess(pk: Dictionary) -> String:
 
 ## 只认拨弦之后、已经稳住 0.2 秒的音高；说话的音高一直在滑，稳不住
 func steady(r: float) -> Dictionary:
-	var t := listen_one(r) if _clock - _string < r * 2.5 else {}
+	var t := listen_one(r) if _clock - _last < r * 2.5 else {} # 一响就开始量，等确认了是琴声再报：有的键半秒就没声了
 	if t.is_empty():
 		_track.clear()
 		return {}
@@ -345,7 +345,7 @@ func steady(r: float) -> Dictionary:
 		_track.pop_front()
 	var m := _track.map(func(v): return v[1])
 	m.sort()
-	if _clock - _track[0][0] < r * 0.15 or m[-1] - m[0] > 0.12:
+	if _clock - _string > r * 2.5 or _clock - _track[0][0] < r * 0.15 or m[-1] - m[0] > 0.12:
 		return {}
 	return {midi = m[m.size() / 2]}
 
@@ -354,25 +354,34 @@ func steady(r: float) -> Dictionary:
 func listen_one(r: float) -> Dictionary:
 	var lo := int(r / (hz(inst.open.max()) * 1.6))
 	var hi := int(r / (hz(inst.open.min()) * 0.573))
-	if _ring.size() < hi + 1120 or level < 0.22:
+	if _ring.size() < hi + 1120 or level < 0.12:
 		return {}
 	var x := _ring.slice(_ring.size() - hi - 1120)
 	var w := x.size() - hi - 1
+	var gap := func(t: int) -> float: # 和挪开 t 个点的自己差多少
+		var s := 0.0
+		for j in range(0, w, 2):
+			var e := x[j] - x[j + t]
+			s += e * e
+		return s
 	var d := PackedFloat32Array()
 	d.resize(hi + 2)
 	d[0] = 1.0
 	var acc := 0.0
 	for t in range(1, hi + 1):
-		var s := 0.0
-		for j in range(0, w, 2):
-			var e := x[j] - x[j + t]
-			s += e * e
+		var s: float = gap.call(t)
 		acc += s
 		d[t] = s * t / maxf(acc, 1e-12)
 		if t > lo and d[t - 1] < 0.12 and d[t] >= d[t - 1]:
 			var a := d[t - 2]
 			var c := d[t]
 			var lag := t - 1 + 0.5 * (a - c) / maxf(a - 2.0 * d[t - 1] + c, 1e-9)
+			var many := int(hi / lag)
+			if many > 1: # 高音一个周期才十来个点，量不准。隔好几个周期再量一次，误差就摊薄了
+				var near := range(roundi(lag * many) - 2, mini(roundi(lag * many) + 3, hi + 2)).map(func(k): return [gap.call(k), k])
+				for k in range(1, near.size() - 1):
+					if near[k][0] <= near[k - 1][0] and near[k][0] < near[k + 1][0]:
+						lag = (near[k][1] + 0.5 * (near[k - 1][0] - near[k + 1][0]) / (near[k - 1][0] - 2.0 * near[k][0] + near[k + 1][0])) / many
 			return {midi = 69.0 + 12.0 * log(r / lag / 440.0) / log(2.0)}
 	return {}
 
