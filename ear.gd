@@ -103,9 +103,9 @@ func feed(x: PackedFloat32Array) -> void:
 	_carry = _carry.slice(m * DEC)
 	var r := _rate / DEC
 	var block := int(r * 0.01)
-	var keep := 0.5 if inst.legato else 0.91 # 滤掉低频留下多少。旧音没停又弹新的，只有高频里的敲击声跳得明显
-	var rise := 1.6 if inst.legato else 2.0
-	var calm := 0.0007 if inst.legato else 0.002 # 高频里琴声小，底噪也小
+	var keep := 0.7 if inst.legato else 0.91 # 滤掉低频留下多少。旧音没停又弹新的，只有高频里的敲击声跳得明显
+	var rise := 1.4 if inst.legato else 2.0
+	var back := 3 if inst.legato else 8 # 和前几块比。敲击声 30 毫秒内就跳上来，几根弦打架的忽大忽小要慢得多
 	_ring.append_array(y)
 	_clock += m
 	# 每 10 毫秒看一次响度有没有突然跳起来
@@ -120,13 +120,13 @@ func feed(x: PackedFloat32Array) -> void:
 			_prev = _ring[i]
 			e += _hp * _hp
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * rise + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
+		if _env.size() >= back and e > _env.min() * rise + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
 			_last = _done
 			_hits.append(_done - block)
 		_env.append(e)
-		if _env.size() > 8:
+		if _env.size() > back:
 			_env.pop_front()
-		_quiet = minf(_quiet * 1.0005, clampf(e, 0.0003, calm)) # 变安静时立刻跟下去；涨得慢且有上限，否则一直弹会把琴声当成底噪
+		_quiet = minf(_quiet * 1.0005, clampf(e, 0.0003, 0.002)) # 变安静时立刻跟下去；涨得慢且有上限，否则一直弹会把琴声当成底噪
 		level = maxf(level * 0.93, clampf(inverse_lerp(-60.0, -8.0, linear_to_db(e + 0.00001)), 0.0, 1.0))
 	if _ring.size() > N * 5:
 		_ring = _ring.slice(_ring.size() - N * 5)
@@ -140,7 +140,7 @@ func feed(x: PackedFloat32Array) -> void:
 		if a >= 0:
 			var now := peaks(_ring.slice(a, a + N), r)
 			var add: Array = news(now, before).values() # 没有新的音，是同一个音自己忽大忽小（一个键几根弦打架），不算又弹了一下
-			if now.pure >= PURE and (not inst.legato or add and add.max() > now.top * 0.15): # 说话、咳嗽、敲桌子不算
+			if now.pure >= PURE and (not inst.legato or add and add.max() > now.top * 0.4): # 说话、咳嗽、敲桌子不算
 				_string = at
 				struck.emit({peaks = now, before = before, ago = (_clock - at) / r + LATENCY})
 	if want_tuner:
@@ -153,7 +153,7 @@ var _prev := 0.0
 
 
 ## 频谱里的尖峰 → {MIDI 半音: 强度}，最强的为 1。不在半音附近的不要。
-## pure：最强 8 个尖峰占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
+## pure：最强 8 个尖峰（钢琴四个音的和弦多，取 12 个）占总能量多少。弦的音高稳，能量集中成细线；人声会滑，能量是糊的
 func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 	var mag := spectrum(x)
 	var out := {}
@@ -183,7 +183,7 @@ func peaks(x: PackedFloat32Array, r: float) -> Dictionary:
 		if mag[k] > mag[k - 1] and mag[k] >= mag[k + 1]:
 			tops.append(mag[k - 1] * mag[k - 1] + mag[k] * mag[k] + mag[k + 1] * mag[k + 1])
 	tops.sort()
-	out["pure"] = tops.slice(-8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
+	out["pure"] = tops.slice(-12 if inst.legato else -8).reduce(func(a, b): return a + b, 0.0) / maxf(all, 1e-12)
 	return out
 
 
@@ -255,7 +255,7 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 			continue
 		extra.append(p)
 	extra.sort_custom(func(a, b): return pk[a] > pk[b])
-	# 多出来的音归到最可能的那根弦：先看是不是某根该按的弦在响空弦，再看是不是按偏了
+	# 多出来的音归到最可能的那根弦：先看是不是某根该按的弦在响空弦，再看是不是按偏了。键乐器先找没响的键，都响了才是多碰的
 	for p in extra:
 		var best := -1
 		var far := 99
@@ -265,9 +265,14 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 				far = 0
 				break
 			var f: int = p - open[i]
-			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
+			var d := absi(f - frets[i])
+			if frets[i] < 0 or f < 0 and not inst.keyed or d > 3 or st[i].state != "good":
+				continue
+			if inst.keyed and pk.get(want[i], 0.0) > 0.12:
+				d += 4
+			if d < far:
 				best = i
-				far = absi(f - frets[i])
+				far = d
 		if best >= 0:
 			var f: int = p - open[best]
 			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f, more = pk.get(want[best], 0.0) > 0.12} # more：该响的也响了，是多碰的
@@ -311,7 +316,7 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 	var st := frets.map(func(_f): return {state = "off", fret = -1})
 	var ok: bool = fresh.get(want, 0.0) > top * 0.35
 	var got := want
-	var low := [12, 19, 24].filter(func(d): return fresh.get(want - d, 0.0) > top * 0.25)
+	var low := [12, 19, 24].filter(func(d): return fresh.get(want - d, 0.0) > top * (0.12 if inst.keyed else 0.25)) # 钢琴低音区基音弱
 	if low: # 弹低了：真正的音在下面，要弹的那个只是它的泛音
 		got = want - low[-1]
 		ok = false
@@ -319,7 +324,7 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 		for p in fresh:
 			if fresh[p] == top:
 				got = p
-		for d in [24, 19, 12]: # 泛音有时比基音还响；同一个音轻一点再弹一次，基音会被扣光，只剩泛音是新的
+		for d in [43, 40, 38, 36, 34, 31, 28, 24, 19, 12]: # 泛音有时比基音还响；同一个音轻一点再弹一次，基音会被扣光，只剩泛音是新的
 			if fresh.get(got - d, 0.0) > top * 0.12 or hit.peaks.get(got - d, 0.0) > 0.35:
 				got -= d
 				break
