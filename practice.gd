@@ -144,7 +144,7 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 			out = {text = "弹对了，晚了一点", tip = "手提前抬起来准备", col = SOSO}
 		for i in lamps.size():
 			if j.strings[i].state == "weak":
-				out.tip = ("%s没怎么响，再用点力" if inst.keyed else "%s有点闷，看看是不是被旁边的手指碰到了") % inst.names[i]
+				out.tip = "%s有点闷，看看是不是被旁边的手指碰到了" % inst.names[i]
 		if out.tip == "" and idx + 1 < song.events.size() and not follow:
 			var next: Dictionary = song.events[idx + 1]
 			out.tip = ("下一个 %s：%s" if next.frets != e.frets else "继续弹 %s：%s") % [inst.label(next), inst.how(next)]

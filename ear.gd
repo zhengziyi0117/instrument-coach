@@ -245,9 +245,9 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 		st.append({state = "off" if frets[i] < 0 else "good", fret = frets[i]})
 	var extra := []
 	for p in pk:
-		if p is String or pk[p] < 0.16 or p > open.max() + 15:
+		if p is String or pk[p] < 0.16 or p > open.max() + (0 if inst.keyed else 15): # 比最高的键还高，只会是泛音
 			continue
-		if p in want or p - 12 in want or p - 19 in want or p - 24 in want:
+		if p in want or overtone(p, want):
 			continue
 		extra.append(p)
 	extra.sort_custom(func(a, b): return pk[a] > pk[b])
@@ -266,15 +266,33 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 				far = absi(f - frets[i])
 		if best >= 0:
 			var f: int = p - open[best]
-			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f}
+			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f, more = pk.get(want[best], 0.0) > 0.12} # more：该响的也响了，是多碰的
 	for i in open.size():
-		if st[i].state == "good" and pk.get(want[i], 0.0) < 0.045:
+		if st[i].state == "good" and pk.get(want[i], 0.0) < (0.12 if inst.keyed else 0.045):
 			st[i].state = "weak"
 	var bad := st.filter(func(s): return s.state in ["open", "wrong"]).size()
 	var weak := st.filter(func(s): return s.state == "weak").size()
-	var out := {ok = bad == 0 and extra.is_empty() and weak <= 1, strings = st, heard = ""}
-	if bad >= 2 or (not out.ok and bad == 0):
+	# 弦闷了一根还能听，键没响就是没按到
+	var out := {ok = bad == 0 and extra.is_empty() and weak <= (0 if inst.keyed else 1), strings = st, heard = ""}
+	if bad >= 2 or bad == 0 and (extra or weak > 1):
 		out.heard = guess(pk)
+	return out
+
+
+## 是不是 want 里哪个音的泛音：高八度、高十二度、高两个八度
+static func overtone(p: int, want: Array) -> bool:
+	return p - 12 in want or p - 19 in want or p - 24 in want
+
+
+## 弹这一下新冒出来的音 {半音: 强度}。之前就在响的音会衰减，扣掉它剩下的部分
+static func news(now: Dictionary, before: Dictionary) -> Dictionary:
+	var out := {}
+	for p in now:
+		if p is String:
+			continue
+		var v: float = now[p] * now.top - before.get(p, 0.0) * before.get("top", 0.0) * 0.75
+		if v > 0.0:
+			out[p] = v
 	return out
 
 
@@ -283,28 +301,24 @@ func judge_note(hit: Dictionary, frets: Array) -> Dictionary:
 	var i := 0
 	while frets[i] < 0:
 		i += 1
-	var pk: Dictionary = hit.peaks
-	var old: Dictionary = hit.before
-	var fresh := {}
-	var top := 0.0
-	for p in pk:
-		if p is String:
-			continue
-		# 之前就在响的音会衰减，扣掉它剩下的部分
-		var v: float = pk[p] * pk.top - old.get(p, 0.0) * old.get("top", 0.0) * 0.75
-		if v > 0.0:
-			fresh[p] = v
-			top = maxf(top, v)
+	var fresh := news(hit.peaks, hit.before)
+	var top: float = fresh.values().max() if fresh else 0.0
 	var want: int = inst.open[i] + frets[i]
 	var st := frets.map(func(_f): return {state = "off", fret = -1})
 	var ok: bool = fresh.get(want, 0.0) > top * 0.35
 	var got := want
-	if not ok:
+	var low := [12, 19, 24].filter(func(d): return fresh.get(want - d, 0.0) > top * 0.25)
+	if low: # 弹低了：真正的音在下面，要弹的那个只是它的泛音
+		got = want - low[-1]
+		ok = false
+	elif not ok:
 		for p in fresh:
 			if fresh[p] == top:
 				got = p
-		if fresh.get(got - 12, 0.0) > top * 0.12: # 八度泛音有时比基音还响
-			got -= 12
+		for d in [24, 19, 12]: # 泛音有时比基音还响；同一个音轻一点再弹一次，基音会被扣光，只剩泛音是新的
+			if fresh.get(got - d, 0.0) > top * 0.12 or hit.peaks.get(got - d, 0.0) > 0.35:
+				got -= d
+				break
 		ok = got == want
 	var f: int = got - inst.open[i]
 	st[i] = {state = "good" if ok else ("open" if f == 0 and not inst.keyed else "wrong"), fret = f}
@@ -316,19 +330,21 @@ func guess(pk: Dictionary) -> String:
 	var best := ""
 	var top := 0.0
 	for name in inst.chords():
-		var want: Array = inst.pitches(inst.find(name).frets).filter(func(p): return p >= 0)
-		var s := 0.0
-		for p in pk:
-			if p is String or p > inst.open.max() + 7:
-				continue
-			var v: float = minf(pk[p], 0.6)
-			s += v if p in want else (0.0 if p - 12 in want else -v)
-		for p in want:
-			if pk.get(p, 0.0) < 0.05:
-				s -= 0.3
-		if s > top:
-			top = s
-			best = name
+		var on: Array = inst.pitches(inst.find(name).frets).filter(func(p): return p >= 0)
+		for up in ([0, -12, 12] if inst.keyed else [0]): # 键乐器常常形状对、放错了八度
+			var want := on.map(func(p): return p + up)
+			var s := 0.0
+			for p in pk:
+				if p is String or p > inst.open.max() + (0 if inst.keyed else 7):
+					continue
+				var v: float = minf(pk[p], 0.6)
+				s += v if p in want else (0.0 if overtone(p, want) else -v)
+			for p in want:
+				if pk.get(p, 0.0) < (0.12 if inst.keyed else 0.05):
+					s -= 0.3
+			if s > top:
+				top = s
+				best = {0: "", -12: "低八度的 ", 12: "高八度的 "}[up] + name
 	return best
 
 
