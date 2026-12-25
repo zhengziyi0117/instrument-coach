@@ -83,6 +83,16 @@ func tour(k: String) -> void:
 	for i in x.lessons.size():
 		var s: Dictionary = sh.lesson(i)
 		main.begin(s)
+		main.cam.global_transform = main.shot()[0]
+		main.cam.fov = main.shot()[1]
+		var lost := []
+		for e in s.events:
+			for n in e.frets.size():
+				if e.frets[n] >= 0:
+					var at: Vector2 = pr.at_fret(n, e.frets[n])
+					if not Rect2(10, 386, 1260, 324).has_point(at) or pr.under(at) != [n, e.frets[n]]:
+						lost.append([n, e.frets[n], at])
+		ok(x.title + " 要按的地方看得见、点得中 " + s.title, lost.is_empty(), lost)
 		wait(0.3)
 		for e in s.events:
 			play(e.frets)

@@ -53,6 +53,11 @@ func spot(_i: int, _f: int) -> Vector3:
 	return Vector3.ZERO
 
 
+## 虚拟琴：从 from 往 dir 看过去，点到了 [第几位, 第几格]。返回空就取离 spot 最近的，弦乐器这样就够了
+func touch(_from: Vector3, _dir: Vector3) -> Array:
+	return []
+
+
 ## 机位 [位置朝向, 视角]。where："home" 首页（乐器放画面右边）/ "tune" / "play"（乐器在下半屏，y 376 以下）；top 这首最高用到第几格
 func view(_where: String, _top := 0) -> Array:
 	return [Transform3D(), 30.0]
