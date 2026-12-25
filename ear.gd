@@ -103,6 +103,9 @@ func feed(x: PackedFloat32Array) -> void:
 	_carry = _carry.slice(m * DEC)
 	var r := _rate / DEC
 	var block := int(r * 0.01)
+	var keep := 0.5 if inst.legato else 0.91 # 滤掉低频留下多少。旧音没停又弹新的，只有高频里的敲击声跳得明显
+	var rise := 1.6 if inst.legato else 2.0
+	var calm := 0.0007 if inst.legato else 0.002 # 高频里琴声小，底噪也小
 	_ring.append_array(y)
 	_clock += m
 	# 每 10 毫秒看一次响度有没有突然跳起来
@@ -113,17 +116,17 @@ func feed(x: PackedFloat32Array) -> void:
 			continue
 		var e := 0.0
 		for i in range(from, from + block): # 滤掉 180 Hz 以下，空调声、碰桌子不算拨弦
-			_hp = 0.91 * (_hp + _ring[i] - _prev)
+			_hp = keep * (_hp + _ring[i] - _prev)
 			_prev = _ring[i]
 			e += _hp * _hp
 		e = sqrt(e / block)
-		if _env.size() >= 8 and e > _env.min() * 2.0 + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
+		if _env.size() >= 8 and e > _env.min() * rise + _quiet * 1.5 and e > _quiet * 3.0 and _done - _last > r * 0.13:
 			_last = _done
 			_hits.append(_done - block)
 		_env.append(e)
 		if _env.size() > 8:
 			_env.pop_front()
-		_quiet = minf(_quiet * 1.0005, clampf(e, 0.0003, 0.002)) # 变安静时立刻跟下去；涨得慢且有上限，否则一直弹会把琴声当成底噪
+		_quiet = minf(_quiet * 1.0005, clampf(e, 0.0003, calm)) # 变安静时立刻跟下去；涨得慢且有上限，否则一直弹会把琴声当成底噪
 		level = maxf(level * 0.93, clampf(inverse_lerp(-60.0, -8.0, linear_to_db(e + 0.00001)), 0.0, 1.0))
 	if _ring.size() > N * 5:
 		_ring = _ring.slice(_ring.size() - N * 5)
@@ -136,7 +139,8 @@ func feed(x: PackedFloat32Array) -> void:
 		var a := s + int(r * SKIP)
 		if a >= 0:
 			var now := peaks(_ring.slice(a, a + N), r)
-			if now.pure >= PURE: # 说话、咳嗽、敲桌子不算
+			var add: Array = news(now, before).values() # 没有新的音，是同一个音自己忽大忽小（一个键几根弦打架），不算又弹了一下
+			if now.pure >= PURE and (not inst.legato or add and add.max() > now.top * 0.15): # 说话、咳嗽、敲桌子不算
 				_string = at
 				struck.emit({peaks = now, before = before, ago = (_clock - at) / r + LATENCY})
 	if want_tuner:

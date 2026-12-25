@@ -89,7 +89,7 @@ func tour(k: String) -> void:
 		ok(x.title + " 全弹对 " + s.title, pr.marks.count("good") == s.events.size(), "%d/%d" % [pr.marks.count("good"), s.events.size()])
 	var soft: Dictionary = sh.lesson(1)
 	main.begin(soft)
-	wait(0.3)
+	wait(1.5) # 等上一首的余音过去
 	for e in soft.events:
 		ear.strum(e.frets, false, 0.2)
 		wait(0.7)
