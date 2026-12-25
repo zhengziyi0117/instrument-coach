@@ -414,7 +414,8 @@ func feedback() -> void:
 	var c: Color = note.col
 	pill(Rect2(28, 296, 1224, 66), Color(c, 0.13 + 0.12 * _flash) if c != INK else Color(INK, 0.07))
 	var two: bool = note.tip != ""
-	say(Vector2(52, 325 if two else 338), note.text, 25, c.darkened(0.15), 0, bold)
+	var wide := bold.get_string_size(note.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x
+	say(Vector2(52, 325 if two else 338), note.text, mini(25, int(25 * 1180 / maxf(wide, 1.0))), c.darkened(0.15), 0, bold) # 六根弦的指法说起来长，放不下就缩小
 	if two:
 		say(Vector2(52, 351), note.tip, 17, Color(INK, 0.85))
 
@@ -431,18 +432,24 @@ func neck() -> void:
 		var x := at_fret(1, f).x
 		if x < 1270:
 			say(Vector2(x, 706), "第 %d 格" % f if f <= 3 else str(f), 16, Color(PAPER, 0.85), 1)
+	var big := 24.0 if inst.keyed else minf(24.0, at_fret(0, 1).distance_to(at_fret(1, 1)) * 0.55) # 弦挨得近时圆圈画小点
 	# 跟节奏时提前一拍亮出下一个和弦的位置
 	if (follow or demo) and idx < song.events.size() and song.events[idx].frets != e.frets:
 		var n: Dictionary = song.events[idx]
 		for i in n.frets.size():
 			if n.frets[i] > 0 or inst.keyed and n.frets[i] == 0:
-				draw_arc(at_fret(i, n.frets[i]), 25, 0, TAU, 32, Color(HUE[n.fingers[i]], 0.6 + 0.4 * sin(_clock * 9.0)), 4.0)
+				draw_arc(at_fret(i, n.frets[i]), big + 1, 0, TAU, 32, Color(HUE[n.fingers[i]], 0.6 + 0.4 * sin(_clock * 9.0)), 4.0)
+	if not inst.keyed: # 一根手指横着压几根弦，连成一条
+		for f in range(1, inst.fingers.size()):
+			var on: Array = range(e.frets.size()).filter(func(i): return e.fingers[i] == f and e.frets[i] > 0)
+			if on.size() > 1:
+				draw_line(at_fret(on[0], e.frets[on[0]]), at_fret(on[-1], e.frets[on[0]]), Color(HUE[f], 0.55), big)
 	for i in e.frets.size():
 		var p := at_fret(i, maxi(e.frets[i], 0))
 		if e.frets[i] > 0 or inst.keyed and e.frets[i] == 0:
-			draw_circle(p, 24, Color(0, 0, 0, 0.45))
-			draw_circle(p, 21.5, {"good": GOOD, "wrong": BAD, "weak": SOSO}.get(lamps[i], HUE[e.fingers[i]]) if inst.keyed and _flash > 0.4 else HUE[e.fingers[i]])
-			say(p + Vector2(0, 9), str(e.fingers[i]) if e.fingers[i] else inst.tones[i], 25, INK, 1, bold)
+			draw_circle(p, big, Color(0, 0, 0, 0.45))
+			draw_circle(p, big * 0.9, {"good": GOOD, "wrong": BAD, "weak": SOSO}.get(lamps[i], HUE[e.fingers[i]]) if inst.keyed and _flash > 0.4 else HUE[e.fingers[i]])
+			say(p + Vector2(0, big * 0.37), str(e.fingers[i]) if e.fingers[i] else inst.tones[i], int(big * 1.04), INK, 1, bold)
 		elif e.frets[i] == 0:
 			draw_arc(p, 10, 0, TAU, 24, PAPER, 3.0)
 	var x := 1262.0
@@ -456,4 +463,4 @@ func neck() -> void:
 	if virtual:
 		for i in fingers.size():
 			if fingers[i] > 0 or inst.keyed and fingers[i] == 0:
-				draw_arc(at_fret(i, fingers[i]), 29, 0, TAU, 32, Color.WHITE, 4.0)
+				draw_arc(at_fret(i, fingers[i]), big + 5, 0, TAU, 32, Color.WHITE, 4.0)

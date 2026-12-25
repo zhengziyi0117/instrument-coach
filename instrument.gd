@@ -174,6 +174,9 @@ func how(e: Dictionary) -> String:
 		else:
 			said.append("%s按 %s第 %d 格" % [fingers[g], names[i], e.frets[i]])
 	var from := "往下扫" if on[0] == 0 else "从 %s往下扫" % names[on[0]]
+	var mute := range(on[0], open.size()).filter(func(i): return e.frets[i] < 0).map(func(i): return names[i])
+	if mute:
+		from += "，别让 %s响" % "和 ".join(mute)
 	return "，".join(said) + "，" + from if said.size() else "什么都不按，" + from
 
 
