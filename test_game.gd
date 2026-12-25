@@ -128,6 +128,21 @@ func tour(k: String) -> void:
 			if pr.idx > 0:
 				miss.append("%s 弹成 %s" % [x.label(s.events[0]), x.label(e)])
 	ok(x.title + " 弹错听得出来", total >= 5 and miss.is_empty(), "试了 %d 次，被当成对的：%s" % [total, miss])
+	if x.keyed and x.find("C"): # 和弦里按错、多碰、漏掉，要说得出是哪个键
+		main.begin(sh.from_text("[C]一二三四"))
+		var fr: Array = x.find("C").frets
+		var on := range(fr.size()).filter(func(n): return fr[n] >= 0) # 用 F 代替 G，离 E 更近也不能赖到 E 头上
+		var said := []
+		for c in [[on[2], on[1] + 1], [-1, on[1] + 1], [on[2], -1]]: # [松开哪个, 多按哪个]
+			var f := fr.duplicate()
+			if c[0] >= 0:
+				f[c[0]] = -1
+			if c[1] >= 0:
+				f[c[1]] = 0
+			wait(1.5)
+			play(f)
+			said.append(pr.note.text)
+		ok(x.title + " 说得出哪个键不对", said == ["%s 按成 %s 了" % [x.names[on[2]], x.names[on[1] + 1]], "多碰到 %s 了" % x.names[on[1] + 1], "%s 没响" % x.names[on[2]]], said)
 	main.go(main.IMPORT)
 	for t in ["C   Am\n你好 世界\nF   G7\n一二 三四", "1=C 4/4\n1 2 3 5 | 6 5 3 1 -"]:
 		main.box.text = t

@@ -624,7 +624,7 @@ func draw() -> void:
 		HOME:
 			say(Vector2(48, 118), inst.title + "陪练", 42, INK, 0, bold)
 			say(Vector2(50, 150), "看着弹，它听着，%s不对会告诉你。" % ("哪个键" if inst.keyed else "哪根弦"), 19, Color(INK, 0.85))
-			var src := "点「用麦克风听我弹」，拿起琴就能开始。没有琴可以先用虚拟琴试。"
+			var src := "点「用麦克风听我弹」就能开始。没有琴可以先用虚拟琴试。"
 			if ear.use_mic:
 				src = "正在听" if ear.deaf < 1.5 else "没收到声音：系统设置 › 隐私与安全性 › 麦克风，允许 Godot 后重开"
 				paint.draw_style_box(flat(Color(INK, 0.12), 5), Rect2(116, 242, 160, 10))

@@ -112,10 +112,15 @@ func heard(hit: Dictionary) -> void:
 	for i in lamps.size():
 		var s: Dictionary = j.strings[i]
 		lamps[i] = s.state
-		if s.state != "off":
-			inst.shine(i, GOOD if s.state == "good" else (SOSO if s.state == "weak" else BAD))
-		if s.state in ["open", "wrong"] and (e.frets[i] > 0 or inst.keyed):
-			var key := "%s 的 %s" % [name, inst.names[i]]
+		var at := i
+		if inst.keyed and s.state == "wrong": # 亮真按下去的那个键；该按的也响了，就只是多碰
+			at = inst.open.find(inst.open[i] + s.fret)
+			if s.get("more"):
+				lamps[i] = "good"
+		if s.state != "off" and at >= 0:
+			inst.shine(at, GOOD if s.state == "good" else (SOSO if s.state == "weak" else BAD))
+		if lamps[i] in ["open", "wrong"] and e.frets[i] > 0 or inst.keyed and lamps[i] in ["wrong", "weak"]:
+			var key: String = "%s 和弦的 %s" % [name, inst.names[i]] if e.name else name
 			stats.slips[key] = stats.slips.get(key, 0) + 1
 	_flash = 1.0
 	if j.ok:
@@ -143,7 +148,7 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 	if j.ok:
 		var out := {text = ["对了", "漂亮", "就是这个声音", "很好"][stats.tries % 4], tip = "", col = GOOD}
 		if mark == "early":
-			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再扫", col = SOSO}
+			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再弹", col = SOSO}
 		elif mark == "late":
 			out = {text = "弹对了，晚了一点", tip = "手提前抬起来准备", col = SOSO}
 		for i in lamps.size():
@@ -235,7 +240,7 @@ func result() -> Dictionary:
 		if swap == "" or stats.swaps[k] > stats.swaps[swap]:
 			swap = k
 	if slip and stats.slips[slip] >= 2:
-		out.advice = "%s有 %d 次没按好。单独弹它，听清楚了再连起来。" % [slip, stats.slips[slip]]
+		out.advice = "%s 有 %d 次没按好。单独弹它，听清楚了再连起来。" % [slip, stats.slips[slip]]
 	elif swap and stats.swaps[swap] > 2.5 and inst.keyed:
 		out.advice = "%s 换得最慢，用了 %.1f 秒。先不出声，只练眼睛和手找到下一个键。" % [swap, stats.swaps[swap]]
 	elif swap and stats.swaps[swap] > 2.5:
@@ -465,8 +470,10 @@ func neck() -> void:
 	var x := 1262.0
 	for f in range(inst.fingers.size() - 1, 0, -1): # 手指颜色说明，只列这首里用到的
 		if song.events.any(func(v): return f in v.fingers):
+			var w := font.get_string_size(inst.fingers[f], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 16
+			pill(Rect2(x - w - 13, 383, w + 21, 26), Color(0.10, 0.06, 0.04, 0.72), 13)
 			say(Vector2(x, 402), inst.fingers[f], 16, PAPER, 2)
-			x -= font.get_string_size(inst.fingers[f], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 16
+			x -= w
 			draw_circle(Vector2(x, 396), 10, HUE[f])
 			say(Vector2(x, 401), str(f), 14, INK, 1, bold)
 			x -= 26

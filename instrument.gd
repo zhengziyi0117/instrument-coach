@@ -186,12 +186,12 @@ func how(e: Dictionary) -> String:
 ## 弹错了怎么说。s 是 ear.judge 给第 i 位的结论，返回 [哪里不对, 怎么改]；说不出具体的返回空
 func slip(e: Dictionary, i: int, s: Dictionary) -> Array:
 	if keyed and s.state == "weak":
-		return ["%s没响" % names[i], "每个键都按到底，几个手指一起下去"]
+		return ["%s 没响" % names[i], "每个键都按到底，几个手指一起下去"]
 	if not s.state in ["open", "wrong"]:
 		return []
 	if keyed:
 		var got := where(open[i] + s.fret)
-		return ["多碰到%s了" % got, "别的手指抬起来一点"] if s.get("more") else ["%s按成%s了" % [names[i], got], "先看准发亮的键，再下手"]
+		return ["多碰到 %s 了" % got, "别的手指抬起来一点"] if s.get("more") else ["%s 按成 %s 了" % [names[i], got], "先看准发亮的键，再下手"]
 	if s.state == "open":
 		return ["%s没按实，响的是空弦" % names[i], "%s立起来，用指尖压紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if e.frets[i] == 0:
