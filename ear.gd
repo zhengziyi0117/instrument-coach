@@ -23,9 +23,10 @@ var _rate := 48000.0
 var _ring := PackedFloat32Array() ## 降采样后的声音
 var _carry := PackedFloat32Array()
 var _clock := 0 ## 已处理的降采样样本数
-var _hits: Array = [] ## 等待分析的拨弦时刻
+var _hits: Array = [] ## 等待分析的拨弦 [第一根弦响的时刻, 最后一根弦响的时刻]
 var _env: Array = [] ## 最近若干个 10 毫秒块的响度
 var _highs: Array = [] ## 同样 8 块的高频响度
+var _loud := 0.0 ## 这一下最响时的高频响度
 var _quiet := 0.001 ## 自适应底噪
 var _last := -99999
 var _string := -99999 ## 最近一次确实是拨弦的时刻
@@ -126,13 +127,24 @@ func feed(x: PackedFloat32Array) -> void:
 			h += _top * _top
 		e = sqrt(e / block)
 		h = sqrt(h / block)
-		if _env.size() >= 8 and e > _quiet * 3.0 and _done - _last > r * 0.13 * N / 2048.0:
+		var gap := r * 0.13 * N / 2048.0
+		if _env.size() < 8:
+			pass
+		elif _done - _last <= gap:
+			_loud = maxf(_loud, h)
+			var up := h / maxf(_highs[-1], _highs[-2])
+			if N > 2048 and up > 1.15 and h > _loud * 0.3: # 六根弦扫得慢，后面的还在接着响：算同一下
+				_last = maxi(_last, _done - int(gap - r * 0.13))
+				if up > 1.3 and _hits: # 等最后一根也响了再分析
+					_hits[-1][1] = _done - block
+		elif e > _quiet * 3.0:
 			var hit: bool = e > _env.min() * 2.0 + _quiet * 1.5
 			if N > 2048: # 低音弦余音长，自己还会一起一伏，光看响度会漏也会多；高频只在拨的那一刻跳
 				hit = h > _highs.min() * (1.3 if hit else 1.8)
 			if hit:
 				_last = _done
-				_hits.append(_done - block)
+				_loud = h
+				_hits.append([_done - block, _done - block])
 		_env.append(e)
 		_highs.append(h)
 		if _env.size() > 8:
@@ -142,13 +154,14 @@ func feed(x: PackedFloat32Array) -> void:
 		level = maxf(level * 0.93, clampf(inverse_lerp(-60.0, -8.0, linear_to_db(e + 0.00001)), 0.0, 1.0))
 	if _ring.size() > N * 5:
 		_ring = _ring.slice(_ring.size() - N * 5)
-	while _hits.size() and _clock - _hits[0] >= int(r * SKIP) + N:
-		var at: int = _hits.pop_front()
+	while _hits.size() and _clock - _hits[0][1] >= int(r * SKIP) + N:
+		var from: int = _hits[0][1]
+		var at: int = _hits.pop_front()[0]
 		var s := _ring.size() - (_clock - at)
 		var before := {}
 		if s - N - 60 >= 0:
 			before = peaks(_ring.slice(s - N - 60, s - 60), r)
-		var a := s + int(r * SKIP)
+		var a := s + from - at + int(r * SKIP)
 		if a >= 0:
 			var now := peaks(_ring.slice(a, a + N), r)
 			if now.pure >= PURE: # 说话、咳嗽、敲桌子不算
@@ -263,50 +276,59 @@ func judge(hit: Dictionary, frets: Array) -> Dictionary:
 	for i in open.size():
 		st.append({state = "off" if frets[i] < 0 else "good", fret = frets[i]})
 	var extra := []
+	var all := range(open.size()).map(func(i): return want[i] if frets[i] >= 0 else open[i]) # 连不用弹的空弦也算上
+	var over := func(p: int, by: Array) -> bool: return OVER.any(func(h): return p - h in by) # 是不是 by 里哪个音的泛音
 	for p in pk:
-		if p is String or pk[p] < 0.16 or p > open.max() + 15:
+		if p is String or pk[p] < 0.16 or p > open.max() + 15 or p in want:
 			continue
-		if OVER.any(func(h): return p - h in want): # 该响的音，或者它的泛音
+		if over.call(p, want) and not range(open.size()).any(func(i): return frets[i] > 0 and absi(p - want[i]) == 1 and pk.get(want[i], 0.0) > 0.045 and pk[p] > pk[want[i]] * 2.5): # 泛音不会比旁边该响的音大这么多，那是按偏了
 			continue
 		if p < 48 and minf(pk.get(p + 12, 0.0), pk.get(p + 19, 0.0)) < 0.04: # 100 赫兹上下没有泛音的，是琴箱自己在嗡，不是弦
+			continue
+		if p >= 48 and p < 60 and pk[p] < 0.25 and not inst.keyed and (over.call(p + 12, all) or pk.get(p + 12, 0.0) < pk[p] * 0.2): # 200 赫兹上下：不响，又看不出有自己的八度，是琴箱和旁边的弦跟着嗡
 			continue
 		extra.append(p)
 	extra.sort_custom(func(a, b): return pk[a] > pk[b])
 	var two := func(p: int) -> float: return pk.get(p, 0.0) + pk.get(p + 12, 0.0) # 连八度一起比，不容易被别的弦的泛音骗
-	for i in open.size(): # 不用弹的弦也扫到了：按得没错，提醒一声就行。除非那个音更像是某根该按的弦在响空弦
+	for i in open.size(): # 不用弹的弦也扫到了：按得没错，提醒一声就行。除非那个音更像是某根该按的弦在响空弦，或者按偏了一格
 		if frets[i] >= 0 or inst.keyed:
 			continue
-		var rest := extra.filter(func(p): return not p - open[i] in OVER or range(open.size()).any(func(k): return frets[k] > 0 and p == open[k] and two.call(p) > two.call(want[k])))
+		var rest := extra.filter(func(p): return not p - open[i] in OVER or range(open.size()).any(func(k): return frets[k] > 0 and two.call(p) > two.call(want[k]) * (1.0 if p == open[k] else 2.5 if absi(p - want[k]) == 1 else 99.0)))
 		if rest.size() < extra.size():
 			st[i] = {state = "more", fret = 0}
 			extra = rest
-	# 多出来的音归到最可能的那根弦：先看是不是某根该按的弦在响空弦（低音弦可能只听得到泛音），再看是不是按偏了
-	var from := [] # 已经找到的，响着的空弦
-	for p in extra:
-		if from.any(func(q): return p - q in OVER):
+	# 多出来的音归到最可能的那根弦。从低音弦认起：它响空弦或偏一格时，听到的多半是八度和十二度，别赖到细弦头上
+	var from := [] # 已经找到的，响错的音
+	var known := func(p: int) -> bool: return from.any(func(q): return p - q in OVER)
+	for i in open.size():
+		for q in [open[i], want[i] - 1, want[i] + 1]:
+			if frets[i] <= 0 or st[i].state != "good":
+				continue
+			var up := [q + 12, q + 19].filter(func(p): return p in extra).size()
+			var more: float = pk.get(q, 0.0) - pk.get(want[i], 0.0) # 它比该响的那个音还响
+			if (q in extra and not known.call(q) or up > 0 and more > 0.0) if q == open[i] else (up == 2 and more >= 0.0):
+				st[i] = {state = "open" if q == open[i] else "wrong", fret = q - open[i]}
+				from.append(q)
+	for p in extra: # 剩下的算到离得最近的那根头上
+		if known.call(p):
 			continue
 		var best := -1
-		var far := 99
+		var far := 4
 		for i in open.size():
 			var f: int = p - open[i]
-			if frets[i] > 0 and st[i].state == "good" and (f == 0 or f in [12, 19] and pk.get(open[i], 0.0) > pk.get(want[i], 0.0)):
-				best = i
-				far = 0
-				from.append(open[i])
-				break
-			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and absi(f - frets[i]) <= 3 and st[i].state == "good":
+			if frets[i] >= 0 and (f >= 0 or inst.keyed) and absi(f - frets[i]) < far and st[i].state == "good":
 				best = i
 				far = absi(f - frets[i])
 		if best >= 0:
-			var f: int = 0 if far == 0 else p - open[best]
-			st[best] = {state = "open" if f == 0 and frets[best] > 0 else "wrong", fret = f}
+			st[best] = {state = "wrong", fret = p - open[best]}
 	for i in open.size():
-		if st[i].state == "good" and pk.get(want[i], 0.0) < 0.045:
+		# 110 赫兹以下笔记本麦克风基本听不到，看它的泛音有没有响
+		if st[i].state == "good" and (OVER.slice(0, 3) if want[i] < 45 else [0]).all(func(h): return pk.get(want[i] + h, 0.0) < 0.045):
 			st[i].state = "weak"
 	var bad := st.filter(func(s): return s.state in ["open", "wrong"]).size()
 	var weak := st.filter(func(s): return s.state == "weak").size()
 	var out := {ok = bad == 0 and extra.is_empty() and weak <= 1, strings = st, heard = ""}
-	if bad >= 2 or (not out.ok and bad == 0):
+	if bad >= 2 or (bad == 0 and extra.size()): # 只是有几根没响，不算弹成了别的和弦
 		out.heard = guess(pk)
 	return out
 

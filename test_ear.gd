@@ -66,7 +66,7 @@ func run() -> void:
 	ear.offline = true
 	ear.use(inst)
 	var names := ["C", "F", "G7", "Am", "G", "Em", "Dm", "D", "A", "A7", "D7", "E7", "Bb", "C7", "Cmaj7", "Bm"].filter(func(c): return not inst.find(c).is_empty() and not inst.is_single(inst.find(c).frets))
-	var n := {good = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], other = [0, 0], more = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0]}
+	var n := {good = [0, 0], calm = [0, 0], lift = [0, 0], where = [0, 0], slip = [0, 0], other = [0, 0], more = [0, 0], note = [0, 0], notebad = [0, 0], onset = [0, 0], slow = [0, 0]}
 	var tally := func(k: String, ok: bool) -> void:
 		n[k][1] += 1
 		n[k][0] += int(ok)
@@ -80,6 +80,7 @@ func run() -> void:
 			if h.has("peaks"):
 				var j: Dictionary = ear.judge(h, fr)
 				tally.call("good", j.ok)
+				tally.call("calm", j.strings.all(func(v): return v.state != "weak"))
 				if not j.ok:
 					misses.append("弹对却判错 %s %s" % [name, j])
 		for i in fr.size(): # 有一根弦没按实；键乐器是漏按一个键
@@ -179,6 +180,16 @@ func run() -> void:
 			var got: Array = tune.call(x)
 			if got.is_empty() or got.any(func(m): return absf((m - inst.open[i]) * 100.0 - d) > (15.0 if cut else 10.0)): # 听不到基音时靠泛音，粗弦的泛音天生偏高几音分
 				off_key += 1
+	for name in (names if inst.window > 2048 else []): # 新手扫得慢，六根弦要小半秒，不能当成弹了两下
+		ghost[0] = 0
+		var x := PackedFloat32Array()
+		x.resize(9600)
+		x.append_array(thin(ear.render(inst.find(name).frets, false, 1.0, 0.045)))
+		for i in range(0, x.size(), 800):
+			ear.feed(x.slice(i, i + 800))
+		tally.call("slow", ghost[0] == 1)
+		if ghost[0] != 1:
+			misses.append("慢慢扫一下 %s，听成 %d 下" % [name, ghost[0]])
 	# 说话：音高一直滑的一串谐波，每秒 4 个字，共 10 秒。调音器不该有反应
 	ghost[0] = 0
 	var talk := PackedFloat32Array()
@@ -195,7 +206,7 @@ func run() -> void:
 			talk[w * 12000 + i] = v * 0.06 * pow(sin(PI * i / 12000.0), 2.0)
 	var said: Array = tune.call(talk)
 	print(inst.title + "  调音测偏 %d/%d  说话时调音器误读 %d 帧，误当拨弦 %d 次" % [off_key, inst.open.size() * 2, said.size(), ghost[0]])
-	var label := {good = "弹对了判对", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", other = "弹成别的和弦能发现", more = "多扫一根弦不算错", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
+	var label := {good = "弹对了判对", calm = "弹对了不乱说闷", slow = "慢慢扫只算一下", lift = "有弦没按实能发现", where = "并且指对是哪根弦", slip = "按偏一格能发现", other = "弹成别的和弦能发现", more = "多扫一根弦不算错", note = "单音弹对判对", notebad = "单音弹错能发现", onset = "听到拨弦"}
 	for k in label:
 		if n[k][1] == 0:
 			continue
