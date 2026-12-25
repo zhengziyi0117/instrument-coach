@@ -164,7 +164,10 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 				out.tip = said[1]
 				break
 	if out.text == "再试一次":
-		out.tip = "有几个音没响清楚，慢一点，一个一个弹着听"
+		var dull := range(lamps.size()).filter(func(i): return j.strings[i].state == "weak").map(func(i): return inst.names[i])
+		if dull:
+			out.text = "和 ".join(dull) + "没响出来"
+		out.tip = "慢一点，一个一个弹着听，哪个闷就调整哪根手指"
 	if _tries >= 3:
 		out.tip = "点上面的「听一下」对照正确的声音，或者一个音一个音慢慢弹"
 	return out
@@ -390,6 +393,9 @@ func callout() -> void:
 		var big := 76 if e.name.length() < 4 else 50
 		say(Vector2(32, 190), e.name, big, INK, 0, bold)
 		say(Vector2(40 + bold.get_string_size(e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, big).x, 190), "和弦", 20, Color(INK, 0.75)) # 不写清楚会和「3 弦 C」这种弦名搞混
+	elif not inst.keyed and not inst.is_single(e.frets): # 线谱里几根弦一起弹，但凑不成和弦
+		say(Vector2(32, 164), "%d 根弦" % e.frets.filter(func(f): return f >= 0).size(), 40, INK, 0, bold)
+		say(Vector2(32, 208), "一起弹", 34, INK, 0, bold)
 	else:
 		for i in e.frets.size():
 			if e.frets[i] >= 0:
@@ -452,6 +458,8 @@ func neck() -> void:
 			say(p + Vector2(0, big * 0.37), str(e.fingers[i]) if e.fingers[i] else inst.tones[i], int(big * 1.04), INK, 1, bold)
 		elif e.frets[i] == 0:
 			draw_arc(p, 10, 0, TAU, 24, PAPER, 3.0)
+		elif e.name and not inst.keyed: # 这根弦不弹
+			say(p + Vector2(0, 8), "×", 24, PAPER, 1, bold)
 	var x := 1262.0
 	for f in range(inst.fingers.size() - 1, 0, -1): # 手指颜色说明，只列这首里用到的
 		if song.events.any(func(v): return f in v.fingers):

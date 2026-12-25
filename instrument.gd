@@ -147,10 +147,10 @@ func finger(_i: int, f: int) -> int:
 func label(e: Dictionary) -> String:
 	if e.name:
 		return e.name
-	for i in open.size():
-		if e.frets[i] >= 0:
-			return names[i] if keyed else names[i] + (" 空弦" if e.frets[i] == 0 else " %d 格" % e.frets[i])
-	return ""
+	var on := range(open.size()).filter(func(i): return e.frets[i] >= 0)
+	if keyed or on.size() > 1:
+		return "和 ".join(on.map(func(i): return names[i]))
+	return names[on[0]] + (" 空弦" if e.frets[on[0]] == 0 else " %d 格" % e.frets[on[0]])
 
 
 ## 手怎么放
@@ -175,7 +175,9 @@ func how(e: Dictionary) -> String:
 			said.append("%s按 %s第 %d 格" % [fingers[g], names[i], e.frets[i]])
 	var from := "往下扫" if on[0] == 0 else "从 %s往下扫" % names[on[0]]
 	var mute := range(on[0], open.size()).filter(func(i): return e.frets[i] < 0).map(func(i): return names[i])
-	if mute:
+	if e.name == "": # 线谱里零散的几根
+		from = "只拨 " + "和 ".join(on.map(func(i): return names[i]))
+	elif mute:
 		from += "，别让 %s响" % "和 ".join(mute)
 	return "，".join(said) + "，" + from if said.size() else "什么都不按，" + from
 
@@ -186,6 +188,8 @@ func slip(e: Dictionary, i: int, s: Dictionary) -> Array:
 		return []
 	if keyed:
 		return ["%s没按准，按到%s的键了" % [names[i], "右边（高）" if s.fret > 0 else "左边（低）"], "先看准发亮的键，再下手"]
+	if s.state == "open" and e.fingers.count(e.fingers[i]) > 1: # 横按靠压，不是靠指尖
+		return ["%s没压实，响的是空弦" % names[i], "%s放平，整根贴紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if s.state == "open":
 		return ["%s没按实，响的是空弦" % names[i], "%s立起来，用指尖压紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if e.frets[i] == 0:
