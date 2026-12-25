@@ -19,10 +19,10 @@ func _init() -> void:
 	lessons = [
 		{title = "四根空弦", about = "左手不按，右手拨响", bpm = 60, meter = 4, melody = true, text = "E1=四 E1=弦 E1/2 A1=三 A1=弦 A1/2 D2=二 D2=弦 D2/2 G2=一 G2=弦 G2/2 E1 A1 D2 G2 G2 D2 A1 E1"},
 		{title = "根音", about = "和弦叫什么，就弹什么音", bpm = 60, meter = 4, text = "[C] " + COUNT + "[F] " + COUNT + "[G] " + COUNT + "[C] " + COUNT},
-		{title = "走路低音", about = "一拍一个音，像走路一样稳", bpm = 72, meter = 4, melody = true, text = "C2=一 E2=二 G2=三 E2=四 F1=一 A1=二 C2=三 A1=四 G1=一 B1=二 D2=三 B1=四 C2=一 G1=二 E1=三 G1=四 C2=停/4"},
-		{title = "两只老虎 · 旋律", about = "在贝斯上弹一首歌", bpm = 80, meter = 4, melody = true, text = TIGER.replace("4=", "2=").replace("3=", "1=")},
 		{title = "小星星 · 伴奏", about = "别人唱，你弹根音", bpm = 72, meter = 4, text = STAR},
 		{title = "生日快乐 · 伴奏", about = "三拍子，数 一二三", bpm = 84, meter = 3, text = HAPPY},
+		{title = "走路低音", about = "一拍一个音，像走路一样稳", bpm = 72, meter = 4, melody = true, text = "C2=一 E2=二 G2=三 E2=四 F1=一 A1=二 C2=三 A1=四 G1=一 B1=二 D2=三 B1=四 C2=一 G1=二 E1=三 G1=四 C2=停/4"},
+		{title = "两只老虎 · 旋律", about = "在贝斯上弹一首歌", bpm = 80, meter = 4, melody = true, text = TIGER.replace("4=", "2=").replace("3=", "1=")},
 	]
 
 
@@ -33,7 +33,9 @@ func look_up(name: String) -> Dictionary:
 
 
 func how(e: Dictionary) -> String:
-	return ("弹根音，" if e.name else "") + super(e)
+	if is_single(e.frets):
+		return ("弹根音，" if e.name else "") + super(e)
+	return "一起拨 " + " 和 ".join(range(4).filter(func(i): return e.frets[i] >= 0).map(func(i): return names[i] + ("空弦" if e.frets[i] == 0 else "第 %d 格" % e.frets[i]))) # 贝斯不扫弦
 
 
 # ---------- 模型 ----------
@@ -118,7 +120,7 @@ func build() -> void:
 		[Vector2(0.366, 0.098), Vector2(-0.016, -0.014), Vector2(0.012, 0.012)],
 		[Vector2(0.310, 0.128), Vector2(0.036, 0.002), Vector2(-0.040, -0.004)],
 		[Vector2(0.166, 0.062), Vector2(0.036, 0.024), Vector2(-0.022, -0.016)],
-		[Vector2(0.098, 0.032), Vector2(0.020, 0.006), Vector2(-0.014, -0.008)],
+		[Vector2(0.098, 0.032), Vector2(0.020, 0.008), Vector2(-0.014, -0.0056)],
 		[Vector2(0.076, -0.036), Vector2(0.004, 0.030), Vector2(-0.006, -0.028)],
 		[Vector2(-0.030, -0.092), Vector2(0.036, 0.010), Vector2(-0.024, -0.008)],
 		[Vector2(-0.036, -0.138), Vector2(-0.020, 0.012), Vector2(0.022, -0.012)],
@@ -188,7 +190,7 @@ func build() -> void:
 		disc(0.0100, 0.0012, steel, post)
 		disc(0.0062, 0.0170, steel, post)
 		disc(0.0072, 0.0040, wire, post + Vector3(0, 0, 0.0055))
-		rod(Vector3(L + 0.0035, string_y(i, L), 0.0125), post + Vector3(-0.0062, 0, 0.0075), GAUGE[i], GAUGE[i], wire)
+		rod(Vector3(L, string_y(i, L), 0.0132), post + Vector3(-0.0062, 0, 0.0075), GAUGE[i], GAUGE[i], wire)
 		rod(Vector3(post.x, edge - 0.004, -0.0050), Vector3(post.x, edge + 0.018, -0.0050), 0.0030, 0.0030, steel)
 		box(Vector3(0.0100, 0.0016, 0.0006), black, post + Vector3(0, 0, 0.0171))
 		var leaf := range(48).map(func(k): return Vector2.from_angle(k * TAU / 48) * 0.0128 * (1.0 - 0.17 * sin(k * TAU / 16)))
