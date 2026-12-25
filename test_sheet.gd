@@ -22,7 +22,7 @@ func names(s: Dictionary) -> String:
 	return " ".join(out)
 
 
-## 每件乐器都要过的：课程有内容，和弦的按法真的由和弦内音组成，手指没标错，谱子转得过来
+## 每件乐器都要过的：课程有内容，和弦的按法真的由和弦内音组成（9 和弦的根音可弹可不弹），手指没标错，谱子转得过来
 func basics(x: Node3D) -> void:
 	var sh := Sheet.new(x)
 	var n: int = x.open.size()
@@ -39,7 +39,7 @@ func basics(x: Node3D) -> void:
 		if d.is_empty() and x.keyed: # 有的键乐器没有升降音，弹不了的和弦会换调或跳过
 			continue
 		var sp := Chords.spell(c)
-		var want: Array = sp[1].map(func(i): return (sp[0] + i) % 12)
+		var want: Array = ([0] + sp[1]).map(func(i): return (sp[0] + i) % 12)
 		var ok: bool = d.size() and x.pitches(d.frets).all(func(p): return p < 0 or p % 12 in want)
 		for i in (n if ok else 0):
 			ok = ok and (d.frets[i] <= (-1 if x.keyed else 0) or d.fingers[i] > 0) and (d.frets[i] >= (0 if x.keyed else 1) or d.fingers[i] == 0)
