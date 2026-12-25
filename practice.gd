@@ -10,6 +10,7 @@ const GOOD := Color("2b9a5a")
 const BAD := Color("d43f2d")
 const SOSO := Color("d98e0b")
 const HUE := [Color.WHITE, Color("f2649b"), Color("2f8fe8"), Color("f2b632"), Color("a15ae0"), Color("35b3a0")] ## 按手指编号上色
+static var WHO := "Godot" if OS.has_feature("editor") else "乐器陪练" ## 麦克风权限记在谁名下：打包前是 Godot，打包后是自己
 const HIT := 330.0 ## 判定线 x
 const PX := 92.0 ## 每拍宽度
 
@@ -408,7 +409,7 @@ func callout() -> void:
 
 func feedback() -> void:
 	if ear.use_mic and ear.deaf > 1.5:
-		note = {text = "没收到麦克风的声音", tip = "系统设置 › 隐私与安全性 › 麦克风，允许 Godot，然后重开。也可以返回首页改用虚拟琴", col = BAD}
+		note = {text = "没收到麦克风的声音", tip = "系统设置 › 隐私与安全性 › 麦克风，允许 %s，然后重开。也可以返回首页改用虚拟琴" % WHO, col = BAD}
 	var c: Color = note.col
 	pill(Rect2(28, 296, 1224, 66), Color(c, 0.13 + 0.12 * _flash) if c != INK else Color(INK, 0.07))
 	var two: bool = note.tip != ""

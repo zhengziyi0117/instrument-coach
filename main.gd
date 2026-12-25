@@ -534,9 +534,12 @@ func read_picture(path: String) -> void:
 		tell.text = "识图只能在 Mac 上用。可以照着图把和弦和歌词打进上面的框里。"
 		return
 	tell.text = "正在认图，稍等几秒…"
+	var js := FileAccess.open("user://ocr.js", FileAccess.WRITE) # 打包以后 res:// 在包里，osascript 读不到，先拿出来
+	js.store_buffer(FileAccess.get_file_as_bytes("res://ocr.js"))
+	js.close()
 	var out := []
 	var t := Thread.new()
-	t.start(OS.execute.bind("osascript", ["-l", "JavaScript", ProjectSettings.globalize_path("res://ocr.js"), path], out))
+	t.start(OS.execute.bind("osascript", ["-l", "JavaScript", ProjectSettings.globalize_path("user://ocr.js"), path], out))
 	while t.is_alive():
 		await get_tree().process_frame
 	t.wait_to_finish()
@@ -626,7 +629,7 @@ func draw() -> void:
 			say(Vector2(50, 150), "看着弹，它听着，%s不对会告诉你。" % ("哪个键" if inst.keyed else "哪根弦"), 19, Color(INK, 0.85))
 			var src := "点「用麦克风听我弹」，拿起琴就能开始。没有琴可以先用虚拟琴试。"
 			if ear.use_mic:
-				src = "正在听" if ear.deaf < 1.5 else "没收到声音：系统设置 › 隐私与安全性 › 麦克风，允许 Godot 后重开"
+				src = "正在听" if ear.deaf < 1.5 else "没收到声音：系统设置 › 隐私与安全性 › 麦克风，允许 %s 后重开" % Practice.WHO
 				paint.draw_style_box(flat(Color(INK, 0.12), 5), Rect2(116, 242, 160, 10))
 				paint.draw_style_box(flat(GOOD, 5), Rect2(116, 242, maxf(10.0, 160 * ear.level), 10))
 				if ear.deaf < 1.5:
