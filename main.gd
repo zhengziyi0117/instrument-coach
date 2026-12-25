@@ -662,7 +662,8 @@ func draw_tuner() -> void:
 		col = GOOD if ok else BAD
 		var gap: float = absf(_heard.off)
 		var far := "%d 音分" % roundi(gap) if gap < 100.0 else "%.1f 个半音" % (gap / 100.0)
-		words = "%s %s   " % [inst.names[_heard.string], inst.tones[_heard.string]]
+		var tone: String = inst.tones[_heard.string]
+		words = inst.names[_heard.string] + ("" if tone in inst.names[_heard.string] else " " + tone) + "   "
 		if _heard.ref:
 			words = "这是标准音，" + ("Mac 听得准" if ok else "Mac 听偏了 " + far)
 		else:

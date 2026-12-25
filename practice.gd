@@ -111,7 +111,7 @@ func heard(hit: Dictionary) -> void:
 		if s.state != "off":
 			inst.shine(i, GOOD if s.state == "good" else (SOSO if s.state == "weak" else BAD))
 		if s.state in ["open", "wrong"] and (e.frets[i] > 0 or inst.keyed):
-			var key := "%s 的 %s" % [name, inst.names[i]]
+			var key: String = inst.names[i] if name == inst.names[i] else "%s 的 %s" % [name, inst.names[i]]
 			stats.slips[key] = stats.slips.get(key, 0) + 1
 	_flash = 1.0
 	if j.ok:
@@ -139,7 +139,7 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 	if j.ok:
 		var out := {text = ["对了", "漂亮", "就是这个声音", "很好"][stats.tries % 4], tip = "", col = GOOD}
 		if mark == "early":
-			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再扫", col = SOSO}
+			out = {text = "弹对了，早了一点", tip = "等圆圈碰到竖线再弹", col = SOSO}
 		elif mark == "late":
 			out = {text = "弹对了，晚了一点", tip = "手提前抬起来准备", col = SOSO}
 		for i in lamps.size():
@@ -147,7 +147,9 @@ func reply(j: Dictionary, e: Dictionary, mark: String) -> Dictionary:
 				out.tip = ("%s没怎么响，再用点力" if inst.keyed else "%s有点闷，看看是不是被旁边的手指碰到了") % inst.names[i]
 		if out.tip == "" and idx + 1 < song.events.size() and not follow:
 			var next: Dictionary = song.events[idx + 1]
-			out.tip = ("下一个 %s：%s" if next.frets != e.frets else "继续弹 %s：%s") % [inst.label(next), inst.how(next)]
+			var name: String = inst.label(next)
+			var way: String = inst.how(next)
+			out.tip = ("下一个" if next.frets != e.frets else "继续弹") + ("：" if name in way else " %s：" % name) + way
 		return out
 	var out := {text = "再试一次", tip = "", col = BAD}
 	if j.heard and j.heard != e.name:
@@ -326,6 +328,9 @@ func lane() -> void:
 	var n: int = inst.open.size()
 	var low := 200.0 if n < 5 else 212.0
 	var gap := minf(30.0, (low - 110.0) / (n - 1)) # 最粗的弦（最低的键）在最下，和低头看琴一致
+	var row := range(n) # 每位画在第几行：弦按编号，键按音高（拇指琴从左到右不是从低到高）
+	if inst.keyed:
+		row = inst.open.map(func(p): return inst.open.filter(func(q): return q < p).size())
 	var ball := 15.0 if inst.keyed else clampf(gap * 0.5 + 1.0, 10.0, 15.0)
 	if tab and not inst.keyed:
 		for i in n:
@@ -348,11 +353,19 @@ func lane() -> void:
 		var col: Color = {"": INK, "good": GOOD, "fixed": GOOD, "early": SOSO, "late": SOSO, "wrong": BAD, "miss": Color(INK, 0.35)}[mark]
 		var y := 160.0
 		if tab:
+			var many: bool = inst.keyed and not inst.is_single(e.frets) # 键的和弦挤在一起，数字写不下：画小点，上面写和弦名
+			var top := low
 			for s in n:
 				if e.frets[s] >= 0:
-					y = low - s * gap
-					draw_circle(Vector2(x, y), ball + 2.0 if now else ball, col)
+					y = low - row[s] * gap
+					top = minf(top, y)
+					var r := 5.5 if many else ball
+					draw_circle(Vector2(x, y), r + 2.0 if now else r, col)
+					if many:
+						continue
 					say(Vector2(x, y + ball * 0.47), inst.tones[s] if inst.keyed else str(e.frets[s]), int(ball * (1.05 if inst.keyed else 1.33)), PAPER, 1, bold)
+			if many:
+				say(Vector2(x, top - 16), e.name, 24, col, 1, bold)
 		else:
 			if now:
 				draw_circle(Vector2(x, y), 27 + 2.0 * sin(_clock * 5.0), Color(BAD, 0.22))
@@ -419,6 +432,7 @@ func feedback() -> void:
 
 func neck() -> void:
 	var e: Dictionary = song.events[clampi(idx - (1 if (demo or follow) and b >= 0.0 else 0), 0, song.events.size() - 1)]
+	var hands: bool = inst.fingers.size() > 3 # 只分左右手的，看颜色就够了；圈里再写 1、2 会当成音名
 	for i in (0 if inst.keyed else lamps.size()):
 		var y := at_fret(i, 0).y
 		var col: Color = {"good": GOOD, "weak": SOSO, "open": BAD, "wrong": BAD}.get(lamps[i], Color(1, 1, 1, 0.25)) if _flash > 0.0 else Color(1, 1, 1, 0.25)
@@ -440,7 +454,7 @@ func neck() -> void:
 		if e.frets[i] > 0 or inst.keyed and e.frets[i] == 0:
 			draw_circle(p, 24, Color(0, 0, 0, 0.45))
 			draw_circle(p, 21.5, {"good": GOOD, "wrong": BAD, "weak": SOSO}.get(lamps[i], HUE[e.fingers[i]]) if inst.keyed and _flash > 0.4 else HUE[e.fingers[i]])
-			say(p + Vector2(0, 9), str(e.fingers[i]) if e.fingers[i] else inst.tones[i], 25, INK, 1, bold)
+			say(p + Vector2(0, 9), str(e.fingers[i]) if e.fingers[i] and hands else inst.tones[i], 25, INK, 1, bold)
 		elif e.frets[i] == 0:
 			draw_arc(p, 10, 0, TAU, 24, PAPER, 3.0)
 	var x := 1262.0
@@ -449,7 +463,8 @@ func neck() -> void:
 			say(Vector2(x, 402), inst.fingers[f], 16, PAPER, 2)
 			x -= font.get_string_size(inst.fingers[f], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 16
 			draw_circle(Vector2(x, 396), 10, HUE[f])
-			say(Vector2(x, 401), str(f), 14, INK, 1, bold)
+			if hands:
+				say(Vector2(x, 401), str(f), 14, INK, 1, bold)
 			x -= 26
 	if virtual:
 		for i in fingers.size():
