@@ -291,10 +291,15 @@ func go(s: int) -> void:
 			importer()
 		TUNE:
 			btn("← 返回", Rect2(28, 20, 110, 42), go.bind(HOME))
+			_target = -1 # 不清掉的话，按钮没亮，却还拿上次那根弦来比，会让人把弦拧断
+			var one := ButtonGroup.new()
+			one.allow_unpress = true
 			var n: int = inst.open.size()
 			var w := minf(140.0, 1200.0 / n - 8.0)
 			for i in n:
-				btn(inst.names[i] + " " + inst.tones[i] if w > 100.0 else inst.tones[i], Rect2(640 + (i - n / 2.0) * (w + 16.0 if w == 140.0 else w + 8.0) + 4.0, 300, w, 50), aim.bind(i)).toggle_mode = true
+				var c := btn(inst.names[i] + " " + inst.tones[i] if w > 100.0 else inst.tones[i], Rect2(640 + (i - n / 2.0) * (w + 16.0 if w == 140.0 else w + 8.0) + 4.0, 300, w, 50), aim.bind(i))
+				c.toggle_mode = true
+				c.button_group = one
 		PLAY:
 			bar()
 		RESULT:
