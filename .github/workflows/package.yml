@@ -38,7 +38,8 @@ jobs:
       - name: 自检
         run: |
           godot --headless --import
-          run() { timeout 300 godot --headless --quit-after "$1" -s "$2" ${3:+-- $3} > "$RUNNER_TEMP/$2.$3.log" 2>&1 || { echo "::error::$2 $3 没通过"; cat "$RUNNER_TEMP/$2.$3.log"; return 1; }; }
+          # 帧数用完会提前退出，退出码也是 0，所以还要看到最后那行字
+          run() { timeout 300 godot --headless --quit-after "$1" -s "$2" ${3:+-- $3} > "$RUNNER_TEMP/$2.$3.log" 2>&1 && grep -qE '全部通过|听到拨弦' "$RUNNER_TEMP/$2.$3.log" || { echo "::error::$2 $3 没通过"; cat "$RUNNER_TEMP/$2.$3.log"; return 1; }; }
           jobs=()
           run 60 test_sheet.gd & jobs+=($!)
           for k in ukulele guitar bass kalimba piano; do

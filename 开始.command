@@ -5,8 +5,9 @@ if [ ! -d /Applications/Godot.app ]; then
 	echo "请先安装 Godot 4.7 或更新版本到「应用程序」。"
 	exit 1
 fi
-if [ ! -d .godot/imported ]; then
-	echo "第一次打开，先准备素材，稍等一下…"
+if [ ! -d .godot/imported ] || [ -n "$(find assets -newer .godot/imported | head -1)" ]; then
+	echo "有新素材，先准备一下，稍等…"
 	/Applications/Godot.app/Contents/MacOS/Godot --headless --path "$PWD" --import
+	touch .godot/imported
 fi
 open -na /Applications/Godot.app --args --path "$PWD"

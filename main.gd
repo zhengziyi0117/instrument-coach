@@ -291,10 +291,15 @@ func go(s: int) -> void:
 			importer()
 		TUNE:
 			btn("← 返回", Rect2(28, 20, 110, 42), go.bind(HOME))
+			_target = -1 # 不清掉的话，按钮没亮，却还拿上次那根弦来比，会让人把弦拧断
+			var one := ButtonGroup.new()
+			one.allow_unpress = true
 			var n: int = inst.open.size()
 			var w := minf(140.0, 1200.0 / n - 8.0)
 			for i in n:
-				btn(inst.names[i] + " " + inst.tones[i] if w > 100.0 else inst.tones[i], Rect2(640 + (i - n / 2.0) * (w + 16.0 if w == 140.0 else w + 8.0) + 4.0, 300, w, 50), aim.bind(i)).toggle_mode = true
+				var c := btn(inst.names[i] + " " + inst.tones[i] if w > 100.0 else inst.tones[i], Rect2(640 + (i - n / 2.0) * (w + 16.0 if w == 140.0 else w + 8.0) + 4.0, 300, w, 50), aim.bind(i))
+				c.toggle_mode = true
+				c.button_group = one
 		PLAY:
 			bar()
 		RESULT:
@@ -627,7 +632,7 @@ func draw() -> void:
 		HOME:
 			say(Vector2(48, 118), inst.title + "陪练", 42, INK, 0, bold)
 			say(Vector2(50, 150), "看着弹，它听着，%s不对会告诉你。" % ("哪个键" if inst.keyed else "哪根弦"), 19, Color(INK, 0.85))
-			var src := "点「用麦克风听我弹」，拿起琴就能开始。没有琴可以先用虚拟琴试。"
+			var src := "点「用麦克风听我弹」就能开始。没有琴可以先用虚拟琴试。"
 			if ear.use_mic:
 				src = "正在听" if ear.deaf < 1.5 else "没收到声音：系统设置 › 隐私与安全性 › 麦克风，允许 %s 后重开" % Practice.WHO
 				paint.draw_style_box(flat(Color(INK, 0.12), 5), Rect2(116, 242, 160, 10))
@@ -658,14 +663,15 @@ func draw_tuner() -> void:
 		var x := c.x + k * 55.0
 		paint.draw_line(Vector2(x, c.y - (18 if k else 34)), Vector2(x, c.y), Color(INK, 0.4 if k else 0.9), 3.0)
 	var live: bool = _heard and _clock - _heard.at < 1.2
-	var words := "一次只弹一个音，让它响着" if ear.use_mic else "点下面的按钮听标准音"
+	var words := "一次只弹一个音，" + ("还在响的先用手捂住" if inst.sustain else "让它响着") if ear.use_mic else "点下面的按钮听标准音"
 	var col := INK
 	if live:
 		var ok: bool = absf(_heard.off) < NEAR
 		col = GOOD if ok else BAD
 		var gap: float = absf(_heard.off)
 		var far := "%d 音分" % roundi(gap) if gap < 100.0 else "%.1f 个半音" % (gap / 100.0)
-		words = "%s %s   " % [inst.names[_heard.string], inst.tones[_heard.string]]
+		var tone: String = inst.tones[_heard.string]
+		words = inst.names[_heard.string] + ("" if tone in inst.names[_heard.string] else " " + tone) + "   "
 		if _heard.ref:
 			words = "这是标准音，" + ("Mac 听得准" if ok else "Mac 听偏了 " + far)
 		else:

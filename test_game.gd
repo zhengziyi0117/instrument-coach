@@ -64,7 +64,7 @@ func run() -> void:
 	quit(mini(bad, 1))
 
 
-## 每件乐器：扬声器真的出声，每课都能弹对，轻轻弹也听得到，不出声不往下走，弹错听得出来，导入的谱能练，调音能开
+## 每件乐器：扬声器真的出声，每课都能弹对，轻轻弹也听得到，不出声不往下走，弹错听得出来，跟节奏不误报早晚，导入的谱能练，调音能开
 func tour(k: String) -> void:
 	main.take(k)
 	main.go(main.HOME)
@@ -83,13 +83,23 @@ func tour(k: String) -> void:
 	for i in x.lessons.size():
 		var s: Dictionary = sh.lesson(i)
 		main.begin(s)
+		main.cam.global_transform = main.shot()[0]
+		main.cam.fov = main.shot()[1]
+		var lost := []
+		for e in s.events:
+			for n in e.frets.size():
+				if e.frets[n] >= 0:
+					var at: Vector2 = pr.at_fret(n, e.frets[n])
+					if not Rect2(10, 386, 1260, 324).has_point(at) or pr.under(at) != [n, e.frets[n]]:
+						lost.append([n, e.frets[n], at])
+		ok(x.title + " 要按的地方看得见、点得中 " + s.title, lost.is_empty(), lost)
 		wait(0.3)
 		for e in s.events:
 			play(e.frets)
 		ok(x.title + " 全弹对 " + s.title, pr.marks.count("good") == s.events.size(), "%d/%d" % [pr.marks.count("good"), s.events.size()])
 	var soft: Dictionary = sh.lesson(1)
 	main.begin(soft)
-	wait(0.3)
+	wait(1.5) # 等上一首的余音过去
 	for e in soft.events:
 		ear.strum(e.frets, false, 0.2)
 		wait(0.7)
@@ -118,6 +128,24 @@ func tour(k: String) -> void:
 			if pr.idx > 0:
 				miss.append("%s 弹成 %s" % [x.label(s.events[0]), x.label(e)])
 	ok(x.title + " 弹错听得出来", total >= 5 and miss.is_empty(), "试了 %d 次，被当成对的：%s" % [total, miss])
+	var r := along(sh.lesson(1), 0.0) # 余音自己一起一伏，不能当成又弹了一下
+	ok(x.title + " 跟节奏准时", r.score >= 95, [r.score, pr.marks])
+	if x.keyed and x.find("C"): # 和弦里按错、多碰、漏掉，要说得出是哪个键
+		main.begin(sh.from_text("[C]一二三四"))
+		var fr: Array = x.find("C").frets
+		var on := range(fr.size()).filter(func(n): return fr[n] >= 0) # 钢琴上是用 F 代替 G，离 E 更近也不能赖到 E 头上
+		var by: int = range(on[1] + 1, fr.size()).filter(func(n): return not n in on)[0]
+		var said := []
+		for c in [[on[2], by], [-1, by], [on[2], -1]]: # [松开哪个, 多按哪个]
+			var f := fr.duplicate()
+			if c[0] >= 0:
+				f[c[0]] = -1
+			if c[1] >= 0:
+				f[c[1]] = 0
+			wait(1.5)
+			play(f)
+			said.append(pr.note.text)
+		ok(x.title + " 说得出哪个键不对", said == ["%s 按成 %s 了" % [x.names[on[2]], x.names[by]], "多碰到 %s 了" % x.names[by], "%s 没响" % x.names[on[2]]], said)
 	main.go(main.IMPORT)
 	for t in ["C   Am\n你好 世界\nF   G7\n一二 三四", "1=C 4/4\n1 2 3 5 | 6 5 3 1 -"]:
 		main.box.text = t

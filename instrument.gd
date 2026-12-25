@@ -31,6 +31,9 @@ var sounds := [] ## 录音 [文件, 实际音高]，音高带小数，用来校�
 var table := {} ## 和弦名 → [品格, 手指]，每位一个字符，x 不弹。写不成字符的就自己写 find()
 var lessons := [] ## [{title, about, bpm, meter, text, melody(单音旋律课)}]
 var window := 2048 ## 听音的分析窗，12 kHz 下的点数，必须是 2 的幂。低音乐器要更长才分得清，但判得更慢
+var deep := false ## 基音低到笔记本麦克风收不到（贝斯）：改听泛音来判音高，window 不用加长
+var sustain := false ## 弹下一下时，前面的音还接着响（拇指琴没有东西去捂它）。听起音、判和弦都只看新冒出来的
+var legato := false ## 上一个音还响着就弹下一个（钢琴）。听起音会更灵
 var low := 0 ## 要听的最低、最高音，_init 末尾不填就按 open 算
 var high := 0
 
@@ -50,6 +53,11 @@ func build() -> void:
 ## 第 i 位、第 f 格，手指落在模型的哪里（局部坐标）。f = 0 是空弦标记，或者键面
 func spot(_i: int, _f: int) -> Vector3:
 	return Vector3.ZERO
+
+
+## 虚拟琴：从 from 往 dir 看过去，点到了 [第几位, 第几格]。返回空就取离 spot 最近的，弦乐器这样就够了
+func touch(_from: Vector3, _dir: Vector3) -> Array:
+	return []
 
 
 ## 机位 [位置朝向, 视角]。where："home" 首页（乐器放画面右边）/ "tune" / "play"（乐器在下半屏，y 376 以下）；top 这首最高用到第几格
@@ -147,10 +155,10 @@ func finger(_i: int, f: int) -> int:
 func label(e: Dictionary) -> String:
 	if e.name:
 		return e.name
-	for i in open.size():
-		if e.frets[i] >= 0:
-			return names[i] if keyed else names[i] + (" 空弦" if e.frets[i] == 0 else " %d 格" % e.frets[i])
-	return ""
+	var on := range(open.size()).filter(func(i): return e.frets[i] >= 0)
+	if keyed or on.size() > 1:
+		return "和 ".join(on.map(func(i): return names[i]))
+	return names[on[0]] + (" 空弦" if e.frets[on[0]] == 0 else " %d 格" % e.frets[on[0]])
 
 
 ## 手怎么放
@@ -174,15 +182,24 @@ func how(e: Dictionary) -> String:
 		else:
 			said.append("%s按 %s第 %d 格" % [fingers[g], names[i], e.frets[i]])
 	var from := "往下扫" if on[0] == 0 else "从 %s往下扫" % names[on[0]]
+	var mute := range(on[0], open.size()).filter(func(i): return e.frets[i] < 0).map(func(i): return names[i])
+	if e.name == "": # 线谱里零散的几根
+		from = "只拨 " + "和 ".join(on.map(func(i): return names[i]))
+	elif mute:
+		from += "，别让 %s响" % "和 ".join(mute)
 	return "，".join(said) + "，" + from if said.size() else "什么都不按，" + from
 
 
 ## 弹错了怎么说。s 是 ear.judge 给第 i 位的结论，返回 [哪里不对, 怎么改]；说不出具体的返回空
 func slip(e: Dictionary, i: int, s: Dictionary) -> Array:
+	if keyed and s.state == "weak":
+		return ["%s 没响" % names[i], "几个键要一起响，漏了的那个再用点力"]
 	if not s.state in ["open", "wrong"]:
 		return []
 	if keyed:
-		return ["%s没按准，按到%s的键了" % [names[i], "右边（高）" if s.fret > 0 else "左边（低）"], "先看准发亮的键，再下手"]
+		return ["%s 按成 %s 了" % [names[i], where(open[i] + s.fret)], "先看准发亮的键，再下手"]
+	if s.state == "open" and e.fingers.count(e.fingers[i]) > 1: # 横按靠压，不是靠指尖
+		return ["%s没压实，响的是空弦" % names[i], "%s放平，整根贴紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if s.state == "open":
 		return ["%s没按实，响的是空弦" % names[i], "%s立起来，用指尖压紧第 %d 格，靠近右边那根品丝" % [fingers[e.fingers[i]], e.frets[i]]]
 	if e.frets[i] == 0:
@@ -198,7 +215,7 @@ func where(p: int) -> String:
 	for i in open.size():
 		if p >= open[i] and (best < 0 or open[i] > open[best]):
 			best = i
-	return "" if best < 0 else names[best] + ("空弦" if p == open[best] else "第 %d 格" % (p - open[best]))
+	return "比%s空弦还低的音" % names[0] if best < 0 else names[best] + ("空弦" if p == open[best] else "第 %d 格" % (p - open[best]))
 
 
 # ---------- 声音 ----------
@@ -247,7 +264,7 @@ func pluck(i: int, fret: int, vel := 0.6) -> void:
 	sound("s%d" % i, wav(pick(i)), ratio(i, fret), linear_to_db(vel) - 5.0)
 
 
-## 从低到高依次拨响
+## 按位的顺序依次拨响
 func strum(frets: Array) -> void:
 	for i in open.size():
 		if frets[i] >= 0:
