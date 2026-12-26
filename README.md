@@ -2,8 +2,9 @@
 
 看着弹，它听着，哪根弦不对会告诉你。尤克里里、吉他、贝斯、拇指琴、钢琴。
 
-- **装到手机**：手机浏览器登录 GitHub，打开这个仓库的 Releases，下载最新的 `.apk` 点开安装；更新时直接装新的，记录会留着。不联网也能用，声音只在手机里处理。
-- **自动打包**：代码推到 `main`，GitHub 就会自检、打包、发布，见 `.github/workflows/package.yml`。
+- **装到手机**：手机浏览器打开这个仓库的 [Releases](https://github.com/zhengziyi0117/instrument-coach/releases/latest)，下载 `.apk` 点开安装。不联网也能用，声音和图片只在手机里处理。
+- **更新**：打开应用时会查一下 GitHub 有没有新版，有就提示，点「更新」自动下载，再在系统界面点一下安装，琴谱和记录会留着。
+- **自动打包**：代码推到 `main`，GitHub 就会自检、打包、发布，见 `.github/workflows/package.yml`。提交说明会显示在应用的更新提示里，写给用的人看。
 - **签名**：`release.keystore` 和 `release.keystore.password` 不进 git，GitHub Secrets 里各有一份（`KEYSTORE`、`KEYSTORE_PASSWORD`）。Secrets 存进去就读不出来，所以本机这两个文件要留好，丢了就没法覆盖安装，只能卸载重装。
 - **在本机打包**：`npm run apk`，要有 JDK 21 和 Android SDK 35（路径写在 `android/local.properties`）。
 - **改代码**：`npm run dev` 在电脑浏览器里看；`npm test` 自检。
@@ -19,6 +20,7 @@
 | `src/sheet.ts` | 课程和导入的谱，变成手上这件乐器的弹法 |
 | `src/photo.ts` | 看图认谱：拉正、识字，从像素里找弦、下划线、高低音点，拼成文字谱交给 `sheet.ts` |
 | `src/instruments.ts` | 五件乐器：定弦、和弦、指法、课程 |
+| `src/update.ts` | 查新版、下载、交给系统安装 |
 | `src/audio.ts` | 麦克风、放标准音 |
 | `android/` | 安卓外壳：权限、图标、签名 |
 | `test/` | 用真实录音拼出弹对、弹错、说话、噪声来查；认谱用四张图，清楚的和“手机拍的”各认一遍 |

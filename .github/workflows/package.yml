@@ -49,4 +49,6 @@ jobs:
       - name: 发布
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" "instrument-coach-$VERSION.apk" --target "$GITHUB_SHA" --title "乐器陪练 $VERSION" --generate-notes
+        run: |
+          git log -1 --format=%B | sed '/^Co-Authored-By:/d' > notes # 应用里提示更新时会显示
+          gh release create "v$VERSION" "instrument-coach-$VERSION.apk" --target "$GITHUB_SHA" --title "乐器陪练 $VERSION" --notes-file notes

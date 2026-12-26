@@ -8,6 +8,7 @@ import type { Found } from './photo'
 import type { Answer, Ask } from './photo.worker'
 import { fromText, fromTune, readMidi, type Tune } from './sheet'
 import type { Log, Saved, Src } from './store'
+import { Updater } from './Updater'
 
 const KINDS = Object.keys(BAND) as Kind[]
 const best = (logs: Log[], title: string) => {
@@ -50,6 +51,7 @@ export function Lessons({ kind, setKind, logs, onPlay }: { kind: Kind; setKind: 
             media={<span className="grid size-9 place-items-center rounded-full bg-primary/12 font-semibold text-primary">{i + 1}</span>} />
         ))}
       </List>
+      <Updater />
     </>
   )
 }
