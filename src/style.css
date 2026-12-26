@@ -7,10 +7,16 @@
 
 html, body, #root { height: 100%; }
 body {
+  /* 别像网页：不能双指放大、长按选字、拖图片 */
+  touch-action: pan-x pan-y;
+  user-select: none;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   font-family: system-ui, 'PingFang SC', 'Noto Sans SC', sans-serif;
 }
+
+input, textarea { user-select: text; }
+img { -webkit-user-drag: none; }
 
 /* 玻璃后面要有颜色才看得出是玻璃：几团很淡的光 */
 .scene {

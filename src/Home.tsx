@@ -1,8 +1,11 @@
 import { Clipboard } from '@capacitor/clipboard'
-import { Block, BlockTitle, Button, Dialog, DialogButton, Glass, List, ListInput, ListItem, Navbar, NavbarBackLink, Page, Segmented, SegmentedButton, Toggle } from 'konsta/react'
-import { ClipboardPaste, FileUp, Plus, Trash2 } from 'lucide-react'
+import { Block, BlockTitle, Button, Dialog, DialogButton, Glass, List, ListInput, ListItem, Navbar, NavbarBackLink, Page, Progressbar, Segmented, SegmentedButton, Toggle } from 'konsta/react'
+import { Camera, ClipboardPaste, FileUp, Image, Plus, Trash2 } from 'lucide-react'
+import wasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BAND, type Instrument, type Kind } from './instruments'
+import type { Found } from './photo'
+import type { Answer, Ask } from './photo.worker'
 import { fromText, fromTune, readMidi, type Tune } from './sheet'
 import type { Log, Saved, Src } from './store'
 
@@ -70,7 +73,7 @@ export function Songs({ inst, songs, logs, setSongs, onImport, onPlay }: { inst:
               }}><Trash2 className="size-5" /></button></>} />
           ))}
         </List>
-      ) : <p className="px-8 pt-10 text-center opacity-55">还没有琴谱。<br />和弦谱、四线谱、六线谱、简谱、MIDI 都能导入。</p>}
+      ) : <p className="px-8 pt-10 text-center opacity-55">还没有琴谱。<br />拍照、图片、文字谱、MIDI 都能导入。</p>}
       <Dialog opened={!!gone} onBackdropClick={() => setGone(null)} title={`删除「${gone?.title}」？`} content="练习记录会留着。"
         buttons={<><DialogButton onClick={() => setGone(null)}>取消</DialogButton><DialogButton strong onClick={() => {
           setSongs(songs.filter(s => s !== gone))
@@ -80,6 +83,16 @@ export function Songs({ inst, songs, logs, setSongs, onImport, onPlay }: { inst:
   )
 }
 
+function Pick({ icon: I, label, onPick, ...rest }: { icon: typeof Camera; label: string; onPick: (f: File[]) => void } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <Button tonal rounded large component="label"><I className="me-1.5 size-5" />{label}<input type="file" hidden {...rest} onChange={e => {
+      onPick([...e.target.files ?? []])
+      e.target.value = ''
+    }} /></Button>
+  )
+}
+
+const whole = (f: Found) => `${f.head}\n\n${f.text}`
 const EXAMPLE = '歌名：小星星\n速度：72\n\nC       F   C\n一闪一闪亮晶晶\nF   C   G7  C\n满天都是小星星'
 
 export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () => void; onSave: (s: Saved) => void }) {
@@ -88,6 +101,12 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
   const [per, setPer] = useState(4)
   const [easy, setEasy] = useState(false)
   const [oops, setOops] = useState('')
+  const [pics, setPics] = useState<string[]>([])
+  const [done, setDone] = useState(-1) // 认图进度，-1 是没在认
+  const [found, setFound] = useState<Found[]>([])
+  const [kind, setKind] = useState('')
+  const worker = useRef<Worker>(undefined)
+  useEffect(() => () => worker.current?.terminate(), [])
   const song = useMemo(() => (tune ? fromTune(inst, tune, easy) : fromText(inst, text, per, easy)), [inst, tune, text, per, easy])
   const chords = [...new Set(song.events.map(e => e.name).filter(Boolean))]
   const write = (t: string) => {
@@ -95,9 +114,46 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
     setOops('')
     setText(t)
   }
+  /** 换一份谱，之前的照片不要了 */
+  const clear = () => {
+    worker.current?.terminate()
+    pics.forEach(p => URL.revokeObjectURL(p))
+    setPics([])
+    setFound([])
+    setDone(-1)
+    write('')
+  }
+  const use = (f: Found) => {
+    setKind(f.kind)
+    write(whole(f))
+  }
+  const scan = (files: File[]) => {
+    if (!files.length) return
+    clear()
+    setPics(files.map(f => URL.createObjectURL(f)))
+    setDone(0)
+    const w = worker.current = new Worker(new URL('./photo.worker.ts', import.meta.url), { type: 'module' })
+    w.onmessage = ({ data }: MessageEvent<Answer>) => {
+      if ('done' in data) return setDone(data.done)
+      w.terminate() // 模型占内存，用完就放
+      setDone(-1)
+      if ('oops' in data) return setOops(data.oops)
+      setFound(data.found)
+      use(data.found.find(f => f.kind === '简谱' && inst.tones.includes('1')) ?? data.found[0]) // 拇指琴琴键上就是简谱
+    }
+    const fail = () => {
+      setDone(-1)
+      setOops('识别没能启动。更新一下手机的「Android System WebView」再试。')
+    }
+    w.onerror = fail
+    // 安装包里的文件由这边读好再递过去，后台线程自己读，有的手机读不到
+    Promise.all([wasm, 'models/det.onnx', 'models/rec.onnx', 'models/chars.txt'].map(u => fetch(u).then(r => r.arrayBuffer())))
+      .then(parts => w.postMessage({ files, parts } satisfies Ask, parts), fail)
+  }
   const read = async (f?: File) => {
     if (!f) return
-    write('')
+    if (f.type.startsWith('image/')) return scan([f])
+    clear()
     const d = new Uint8Array(await f.arrayBuffer())
     const name = f.name.replace(/\.[^.]*$/, '')
     if (d[0] === 0x4d && d[1] === 0x54) { // MThd
@@ -108,7 +164,7 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
       }
       return
     }
-    if (d.length > 400000 || d.slice(0, 200).includes(0)) return setOops('这不是文字谱，也不是 MIDI。图片暂时认不了，可以照着打字进来。')
+    if (d.length > 400000 || d.slice(0, 200).includes(0)) return setOops('这不是文字谱，也不是 MIDI。')
     let t = new TextDecoder().decode(d)
     if (t.includes('\uFFFD')) t = new TextDecoder('gb18030').decode(d) // 老的中文 txt 常是 GBK 编码
     write(/歌名|title/i.test(t) ? t : `歌名：${name}\n${t}`)
@@ -118,20 +174,40 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
     <Page colors={{ bgIos: 'bg-transparent' }} className="pb-10">
       <Navbar title="导入琴谱" left={<NavbarBackLink onClick={onBack} />}
         right={<Button rounded inline className="!px-5" disabled={!ok} onClick={() => onSave({ id: Date.now(), title: song.title, text, tune, per, easy })}>开始练</Button>} />
-      <Block className="!my-4 flex gap-3">
-        <Button tonal rounded large component="label"><FileUp className="me-1.5 size-5" />选文件<input type="file" hidden onChange={e => {
-          read(e.target.files?.[0])
-          e.target.value = ''
-        }} /></Button>
-        <Button tonal rounded large onClick={() => Clipboard.read().then(c => write(c.value), () => setOops('剪贴板里没有文字。先去复制谱子，再回来点粘贴。'))}><ClipboardPaste className="me-1.5 size-5" />粘贴</Button>
+      <Block className="!my-4 grid grid-cols-2 gap-3">
+        <Pick icon={Camera} label="拍照" accept="image/*" capture="environment" onPick={scan} />
+        <Pick icon={Image} label="图片" accept="image/*" multiple onPick={scan} />
+        <Pick icon={FileUp} label="文件" onPick={f => read(f[0])} />
+        <Button tonal rounded large onClick={() => Clipboard.read().then(c => {
+          clear()
+          write(c.value)
+        }, () => setOops('剪贴板里没有文字。先去复制谱子，再回来点粘贴。'))}><ClipboardPaste className="me-1.5 size-5" />粘贴</Button>
       </Block>
-      <List strong inset className="!my-0">
-        <ListInput type="textarea" value={tune ? `♪ ${tune.title}\n${tune.notes.length} 个音` : text} readOnly={!!tune} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => write(e.target.value)} inputClassName="!h-64 resize-none leading-relaxed"
+      {pics.length > 0 && (
+        <div className="relative mx-4 mb-4 overflow-hidden rounded-3xl bg-white">
+          <div className={`max-h-[38vh] overflow-y-auto ${done >= 0 ? 'opacity-40' : ''}`}>{pics.map(p => <img key={p} src={p} alt="原图" className="w-full" onError={() => setPics([])} />)}</div>
+          {done >= 0 && (
+            <Glass className="absolute inset-x-5 top-1/2 -translate-y-1/2 rounded-3xl px-5 py-4 text-center" role="status">
+              <p className="pb-3 font-semibold">正在看谱</p>
+              <Progressbar progress={Math.max(0.03, done)} />
+            </Glass>
+          )}
+        </div>
+      )}
+      {found.length > 1 && (
+        <Block className="!my-4">
+          <Segmented strong>{found.map(f => <SegmentedButton key={f.kind} active={kind === f.kind} onClick={() => use(f)}>{f.kind === '和弦' ? '弹和弦' : f.kind === '线谱' ? '按线谱弹' : '按简谱弹'}</SegmentedButton>)}</Segmented>
+        </Block>
+      )}
+      {done < 0 && <List strong inset className="!my-0">
+        <ListInput type="textarea" value={tune ? `♪ ${tune.title}\n${tune.notes.length} 个音` : text} readOnly={!!tune} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => write(e.target.value)} inputClassName={`!h-64 resize-none leading-relaxed ${/^[A-G]\|/im.test(text) ? 'whitespace-pre font-mono !text-sm' : ''}`}
           placeholder={"把谱子贴到这里，比如：\nC       F   C\n一闪一闪亮晶晶\n\n或者  [C]一闪一闪[F]亮晶[C]晶\n\n或者简谱（高音 1'，低音 5, ，半拍 5_）\n1=C 4/4\n1 1 5 5 | 6 6 5 -"} />
-      </List>
+      </List>}
       <div className="px-6 pt-3 text-[15px]" aria-live="polite">
         {oops ? <p className="text-red-600 dark:text-red-400">{oops}</p>
+          : done >= 0 ? null
           : ok ? <>
+            {found.length > 0 && <p className="pb-2 opacity-65">对照原图看一眼，认错的直接在上面改。</p>}
             <p className="font-semibold">《{song.title}》{chords.length ? chords.join(' ') : `单音旋律，${song.events.length} 个音`}，共 {song.end} 拍</p>
             {song.notes.slice(0, 3).map(n => <p key={n} className="pt-1 opacity-65">{n}</p>)}
           </>

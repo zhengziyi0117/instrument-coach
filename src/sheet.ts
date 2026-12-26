@@ -102,7 +102,8 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
       return
     }
     if (pending) {
-      line = over(pending, line)
+      if (line.includes('[')) b = addLine(out, spans, over(pending, ''), b, per, no) // 下面这行自己标了和弦，上一行单独算
+      else line = over(pending, line)
       pending = ''
     }
     if (!line.trim()) return
@@ -360,7 +361,7 @@ function addJianpu(out: Song, lines: string[], tune: Map<number, number>, fixed:
       }
     } else if (starts.length) {
       const words = syllables(line)
-      words.slice(0, starts.length).forEach((text, i) => out.words.push({ b: starts[i], text }))
+      words.slice(0, starts.length).forEach((text, i) => text !== '_' && out.words.push({ b: starts[i], text })) // _ 是这个音没有字
       if (words.length) starts = [] // 第二段歌词不管
     }
   }
