@@ -19,12 +19,12 @@
 | `src/ear.ts` | 听：什么时候拨了弦，每根弦对不对 |
 | `src/session.ts` | 一次练习的进度、反馈、成绩 |
 | `src/sheet.ts` | 课程和导入的谱，变成手上这件乐器的弹法 |
-| `src/photo.ts` | 看图认谱：拉正、识字，从像素里找弦、下划线、高低音点，拼成文字谱交给 `sheet.ts` |
+| `src/photo.ts` | 看图认谱：拉正、识字，从像素里找弦、符干、下划线、高低音点，按每小节凑满几拍来定节奏，拼成文字谱交给 `sheet.ts` |
 | `src/instruments.ts` | 五件乐器：定弦、和弦、指法、课程 |
 | `src/update.ts` | 查新版、下载、交给系统安装 |
 | `src/audio.ts` | 麦克风、放标准音 |
 | `android/` | 安卓外壳：权限、图标、签名 |
-| `test/` | 用真实录音拼出弹对、弹错、说话、噪声来查；认谱用四张图，清楚的和“手机拍的”各认一遍 |
+| `test/` | 用真实录音拼出弹对、弹错、说话、噪声来查；认谱用五张自己排的图，清楚的和“手机拍的”各认一遍，音、节奏、歌词逐个对 |
 
 界面用 [Konsta UI](https://konstaui.com)，和弦图用 svguitar，频谱用 fft.js，调音用 pitchy，MIDI 用 @tonejs/midi，打包成安卓应用用 Capacitor，都是 MIT。
 

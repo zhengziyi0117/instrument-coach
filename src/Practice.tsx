@@ -10,7 +10,8 @@ import { Session, type Result } from './session'
 import type { Song } from './sheet'
 import { useSaved } from './store'
 
-const PX = 62 // 每拍宽度
+/** 每拍多宽：平时 62，有十六分音符的拉宽，圆点才不会叠在一起 */
+const width = (s: Song) => Math.min(104, Math.max(62, 26 / Math.min(1, ...s.events.map((e, i) => e.b - (s.events[i - 1]?.b ?? -1)).filter(d => d > 0.01))))
 const HIT = 84 // 判定线 x
 const TONE = { plain: '', good: 'text-green-700 dark:text-green-400', soso: 'text-amber-700 dark:text-amber-400', bad: 'text-red-600 dark:text-red-400' }
 const MARK: Record<string, string> = { good: '#2fae55', fixed: '#2fae55', early: '#f08c00', late: '#f08c00', wrong: '#ff3b30', miss: '#8e8e93' }
@@ -35,6 +36,7 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
     game.current = new Session(song, inst, ear.current, follow, speed / 100, tick)
   }
   const s = game.current
+  const px = width(song)
   s.speed = speed / 100
   const lane = useRef<SVGGElement>(null)
   const bar = useRef<HTMLDivElement>(null)
@@ -69,7 +71,7 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
       const g = game.current
       g.step(Math.min(0.1, (now - was) / 1000))
       was = now
-      lane.current?.setAttribute('transform', `translate(${HIT - g.b * PX} 0)`)
+      lane.current?.setAttribute('transform', `translate(${HIT - g.b * px} 0)`)
       if (bar.current) bar.current.style.transform = `scaleX(${ear.current.level})`
       if (g.rev !== rev) {
         rev = g.rev
@@ -177,21 +179,22 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
   if (inst.keyed) order.sort((a, b) => inst.open[a] - inst.open[b])
   const used = order.map((_, k) => k).filter(k => !inst.keyed || song.events.some(e => e.frets[order[k]] >= 0))
   const [low, high] = [used[0], used.at(-1)!]
-  const gap = Math.min(20, 80 / Math.max(1, high - low))
+  const px = width(song)
+  const gap = Math.min(inst.keyed ? 20 : 24, 80 / Math.max(1, high - low))
   const y = (k: number) => 112 - (k - low) * gap
-  const r = inst.keyed ? 12 : Math.min(12, gap * 0.55 + 1)
+  const r = inst.keyed ? 12 : gap / 2 // 弦上的圆点刚好不碰，同时按的上下对齐
   return (
     <div className="relative mx-4 mt-2 h-40 overflow-hidden rounded-3xl bg-white/55 dark:bg-white/8">
       <svg className="absolute inset-0 size-full" aria-hidden>
         {tab && !inst.keyed && order.map(k => <line key={k} x1={0} x2="100%" y1={y(k)} y2={y(k)} stroke="currentColor" opacity={0.2} />)}
         <line x1={HIT} x2={HIT} y1={tab ? 24 : 44} y2={128} stroke={HUE[0]} strokeWidth={3} strokeLinecap="round" opacity={0.6} />
         <g ref={inner} transform={`translate(${HIT} 0)`}>
-          {range(0, song.end + 1, song.meter).map(b => <line key={b} x1={(b - 0.5) * PX} x2={(b - 0.5) * PX} y1={28} y2={122} stroke="currentColor" opacity={0.15} />)}
+          {range(0, song.end + 1, song.meter).map(b => <line key={b} x1={(b - 0.5) * px} x2={(b - 0.5) * px} y1={28} y2={122} stroke="currentColor" opacity={0.15} />)}
           {song.events.map((e, i) => {
             const now = i === idx
             const fill = MARK[mark[i]] ?? (now ? HUE[0] : undefined)
             const text = fill ? '#fff' : 'currentColor'
-            const x = e.b * PX
+            const x = e.b * px
             const named = e.name && song.events[i - 1]?.name !== e.name
             let last = 999
             let push = 0
@@ -199,11 +202,11 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
               <g key={i}>
                 {named && <text x={x} y={tab ? 18 : 34} textAnchor="middle" fontSize={tab ? 14 : 22} fontWeight={700} fill="currentColor">{e.name}</text>}
                 {tab ? range(low, high + 1).filter(k => e.frets[order[k]] >= 0).map(k => {
-                  push = last - y(k) < r * 1.7 ? r * 1.8 - push : 0 // 两个键挨得近，上面那个往右错开，不然盖住字
+                  push = inst.keyed && last - y(k) < r * 1.7 ? r * 1.8 - push : 0 // 两个键挨得近，上面那个往右错开，不然盖住字
                   last = y(k)
                   return (
                     <g key={k} transform={`translate(${x + push} ${y(k)})`}>
-                      <circle r={now ? r + 2 : r} fill={fill ?? 'currentColor'} />
+                      <circle r={now && inst.keyed ? r + 2 : r} fill={fill ?? 'currentColor'} />
                       <text y={r * 0.38} textAnchor="middle" fontSize={r * 1.15} fontWeight={700} className={fill ? 'fill-white' : 'fill-white dark:fill-black'}>{inst.keyed ? inst.tones[order[k]] : e.frets[order[k]]}</text>
                     </g>
                   )
@@ -216,7 +219,7 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
               </g>
             )
           })}
-          {song.words.map((w, i) => <text key={i} x={w.b * PX} y={148} textAnchor="middle" fontSize={17} fill="currentColor">{w.text}</text>)}
+          {song.words.map((w, i) => <text key={i} x={w.b * px} y={148} textAnchor="middle" fontSize={17} fill="currentColor">{w.text}</text>)}
         </g>
       </svg>
       {count && <p className="absolute inset-x-0 top-1/3 ps-16 text-center text-xl font-semibold opacity-60">预备…</p>}

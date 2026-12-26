@@ -18,6 +18,7 @@ for (const x of Object.values(BAND))
       const s = lesson(x, i)
       expect(s.events.length, l.title).toBeGreaterThan(8)
       expect(s.events.at(-1)!.b).toBeLessThan(s.end)
+      expect(s.events.every((e, i) => !i || e.b > s.events[i - 1].b), `${l.title}：一下一下往后排`).toBe(true)
       expect(s.notes).toEqual([])
       expect(s.events.every(e => e.frets.some(f => f >= 0) && e.frets.length === n && e.fingers.length === n), l.title).toBe(true)
     })
@@ -66,6 +67,15 @@ test('线谱', () => {
   expect(from('e|-0-|\nB|-1-|\nG|-0-|').events).toEqual([])
   expect(got(from('G|---0-|\nD|-----|\nA|-3---|\nE|-----|'))).toEqual([[0, 60], [2, 67]])
   expect(from('A|-0-|\nD|-1-|\nG|-0-|\nC|-0-|').events).toEqual([])
+})
+
+test('线谱里挨着的数字和歌词', () => {
+  const at = (row: string) => from(`A|${row}|\nE|--------|\nC|--------|\nG|--------|`).events.map(e => e.frets[3])
+  expect(at('33--5353')).toEqual([3, 3, 5, 3, 5, 3]) // 琴上没有 33 品
+  expect(at('12--10--')).toEqual([12, 10])
+  expect(at('00--155-')).toEqual([0, 0, 1, 5, 5])
+  const s = from('A|0-0-0-0-|\nE|--------|\nC|--------|\nG|--------|\n长 _ 亭 外\n\nA|3---3---|\nE|--------|\nC|--------|\nG|--------|\n古道')
+  expect(s.words.map(w => `${w.b}${w.text}`)).toEqual(['0长', '2亭', '3外', '4古', '6道'])
 })
 
 test('四线谱分尤克里里和贝斯', () => {

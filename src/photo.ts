@@ -141,6 +141,7 @@ const PAD = 96 // 短的字框补白到这么宽。组件默认 320，慢三倍�
 
 export class Reader {
   private last!: ort.Tensor
+  sure: number[] = [] // 上一次 each 对每个字有多大把握，满分 1
   private constructor(private ocr: PaddleOcrService, private dict: string[]) {}
 
   static async open([det, rec, chars]: ArrayBuffer[]) {
@@ -163,12 +164,23 @@ export class Reader {
   /** 图上所有的字，每个字带横坐标 */
   async all(g: Gray, tick: (done: number) => void, skip: (b: Box) => boolean = () => false): Promise<Item[]> {
     const img = normalizeInputToRgb({ width: g.w, height: g.h, data: g.d })
-    const boxes = await this.ocr.detectionService!.run(img, { limitType: 'max', maxSideLength: 1800 }) // 找字用小一点的图，省内存；认字还是用原图
+    const found = await this.ocr.detectionService!.run(img, { limitType: 'max', maxSideLength: 1800 }) // 找字用小一点的图，省内存；认字还是用原图
+    const usual = mid(found.filter(b => b.width > b.height * 1.5).map(b => b.height))
+    const boxes = found.flatMap(b => { // 上下两段歌词的字会框在一起，拆开
+      const n = b.height > b.width * 1.2 && usual ? Math.round(b.height / usual) : 1
+      return n < 2 || b.width < usual * 0.6 ? [b] : range(n).map(i => ({ x: Math.round(b.x), y: Math.round(b.y + (i * b.height) / n), width: Math.round(b.width), height: Math.floor(b.height / n) } as typeof b))
+    })
+    return this.lines(g, boxes.filter(b => !skip({ x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height })), tick)
+  }
+
+  /** 这几个框里各写了什么 */
+  async lines(g: Gray, boxes: { x: number; y: number; width: number; height: number; points?: { x: number; y: number }[] }[], tick: (done: number) => void = () => {}): Promise<Item[]> {
+    const img = normalizeInputToRgb({ width: g.w, height: g.h, data: g.d })
     const out: Item[] = []
     for (const [i, b] of boxes.entries()) {
       tick(i / boxes.length)
-      if (b.width < 4 || b.height < 4 || b.height > b.width * 2.5 || skip({ x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height })) continue
-      const [r] = await this.ocr.recognitionService!.run(img, [b], { recognition: { imageWidth: PAD } })
+      if (b.width < 4 || b.height < 4 || b.height > b.width * 2.5) continue
+      const [r] = await this.ocr.recognitionService!.run(img, [b as never], { recognition: { imageWidth: PAD } })
       if (!r || r.confidence < 0.5) continue
       const [, T, C] = this.last.dims
       const p = this.last.data as Float32Array
@@ -191,8 +203,9 @@ export class Reader {
 
   /** 一堆单个的小图各是 abc 里的哪个字：排成一条，看每一格最像谁 */
   async each(g: Gray, list: (Box & { cut?: boolean })[], abc: string): Promise<string[]> {
-    const ids = [...abc].map(c => this.dict.indexOf(c))
+    const ids = [...abc].map(c => [...({ 0: '0Oo○〇', 2: '2Zz', 5: '5Ss', 7: '7Zz', 8: '8B' }[c] ?? c)].map(a => this.dict.indexOf(a)).filter(k => k >= 0)) // 单独一个数字常被当成长得像的字母
     const out: string[] = []
+    this.sure = []
     const [H, S] = [48, 48]
     for (let from = 0; from < list.length; from += 12) {
       const part = list.slice(from, from + 12)
@@ -211,9 +224,10 @@ export class Reader {
       const p = this.last.data as Float32Array
       const step = (T * S) / Math.max(320, W)
       part.forEach((o, i) => {
-        const sums = ids.map(k => range(Math.round(step * (i + 0.5)), Math.round(step * (i + 1.5))).reduce((s, t) => s + (p[t * C + k] ?? 0), 0))
+        const sums = ids.map(ks => range(Math.round(step * (i + 0.5)), Math.round(step * (i + 1.5))).reduce((s, t) => s + ks.reduce((n, k) => n + (p[t * C + k] ?? 0), 0), 0))
         const top = Math.max(...sums)
-        out.push(top > (o.cut ? 0.6 : 0.05) ? abc[sums.indexOf(top)] : '') // 从一团里切出来的，得很有把握才算
+        this.sure.push(Math.min(1, top))
+        out.push(top > (o.cut ? 0.4 : 0.25) ? abc[sums.indexOf(top)] : '') // 从一团里切出来的，得很有把握才算
       })
     }
     return out
@@ -297,8 +311,59 @@ export function staves(g: Gray): Staff[] {
   return out
 }
 
-/** 一行线谱 → 文字线谱，一行两小节 */
-async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, meter: number): Promise<string[]> {
+/** 一小节里每个音从第几拍开始。stem 是符干看出来的时值（0 是看不出来），xs 是横坐标，from、to 是小节两头。
+ *  一小节必须凑满：凑不满的，看间距决定是哪个音带附点、三连音，还是哪里有休止符。rest：第一个音前面放得下休止符 */
+export function rhythm(xs: number[], stem: number[], from: number, to: number, meter: number, rest = true): number[] {
+  const U = 12 // 一拍分 12 份，三连音也能整除
+  const full = meter * U
+  if (stem.every(Boolean) && Math.abs(stem.reduce((a, d) => a + d, 0) * 2 - meter * 3) < 0.01) stem = stem.map(d => (d * 2) / 3) // 整整多出一半，全是三连音
+  const room = (to - xs[0]) / full
+  const ways = xs.map((x, i) => {
+    const guess = ((xs[i + 1] ?? to) - x) / room
+    const d = Math.round(stem[i] * U)
+    const list: [number, number][] = d ? [[d, 0], [d * 1.5, 1], [(d * 2) / 3, 0.9], ...(d < U ? [[d / 2, 0.8] as [number, number]] : []), ...[6, 12, 24, 36].map((r): [number, number] => [d + r, 1.6])]
+      : [[3, 0.6], [6, 0.2], [9, 0.8], [12, 0], [18, 0.5], [24, 0], [30, 0.6], [36, 0.3], [42, 0.6], [48, 0]]
+    return list.filter(([v]) => v === Math.round(v) && v > 2).map(([v, c]): [number, number] => [v, c + Math.abs(Math.log(v / guess)) * 0.8])
+  })
+  const lead = Math.max(0, (xs[0] - from) / ((to - from) / full) - 5) // 第一个音前面空得多，是休止符
+  type Way = { cost: number; at: number[] }
+  let now = new Map<number, Way>()
+  for (let r = 0; r < (rest ? full : 1); r += 6) now.set(r, { cost: r ? 1.2 + Math.abs(r - lead) / U / 2 : lead / U, at: [] })
+  for (const w of ways) {
+    const next = new Map<number, Way>()
+    for (const [t, o] of now) for (const [v, c] of w) {
+      if (t + v > full) continue
+      if (!(next.get(t + v)?.cost! <= o.cost + c)) next.set(t + v, { cost: o.cost + c, at: [...o.at, t / U] })
+    }
+    now = next
+  }
+  return now.get(full)?.at ?? xs.map(x => ((x - xs[0]) / (to - xs[0])) * meter) // 怎么都凑不满，就按间距估
+}
+
+/** 每个字落到最近的音上，先后不能乱。一个音上可以挤两个字，但不划算 */
+export function seat(words: Char[], xs: number[]): string {
+  if (!xs.length || !words.length) return ''
+  const crowd = 1.2 * (mid(words.slice(1).map((c, i) => c.x - words[i].x)) || 20)
+  let cost = xs.map(x => Math.abs(x - words[0].x))
+  const from: number[][] = []
+  for (const c of words.slice(1)) {
+    let [low, at] = [Infinity, 0]
+    const back: number[] = []
+    cost = xs.map((x, j) => {
+      if (j && cost[j - 1] < low) [low, at] = [cost[j - 1], j - 1]
+      const share = cost[j] + crowd
+      back.push(share < low ? j : at)
+      return Math.min(low, share) + Math.abs(x - c.x)
+    })
+    from.push(back)
+  }
+  const out = Array<string>(xs.length).fill('')
+  for (let i = words.length - 1, j = cost.indexOf(Math.min(...cost)); i >= 0; j = from[--i]?.[j]) out[j] = words[i].c + out[j]
+  return out.map(c => c || '_').join(' ') + (out.some(c => c.length > 1) ? ' _' : '')
+}
+
+/** 一行线谱 → 文字线谱，两小节一段，带上每个音的横坐标 */
+async function readStaff(read: Reader, page: Gray, inked: Uint8Array, light: Uint8Array, s: Staff, meter: number): Promise<{ text: string; xs: number[] }[]> {
   const { gap } = s
   // 裁出这一行，顺便把没拉平的横线拉平
   const w = page.w
@@ -306,9 +371,11 @@ async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, 
   const h = Math.min(page.h, Math.round(s.ys.at(-1)! + gap * 7)) - y0
   const g: Gray = { w, h, d: new Uint8Array(w * h).fill(255) }
   const b = new Uint8Array(w * h)
+  const faint = new Uint8Array(w * h) // 更灵敏的一层：照片里细的竖线很淡，会断
   for (let x = 0; x < w; x++) for (let y = 0, from = (y0 + s.off(x)) * w + x; y < h; y++, from += w) if (from >= 0 && from < inked.length) {
     g.d[y * w + x] = page.d[from]
     b[y * w + x] = inked[from]
+    faint[y * w + x] = light[from]
   }
   const ys = s.ys.map(y => y - y0)
   const [top, low] = [ys[0], ys.at(-1)!]
@@ -323,7 +390,7 @@ async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, 
     return [p, q]
   }
   const T = mid(range(s.x0, s.x1, 3).flatMap(x => ys.map(y => run(x, y)).flatMap(r => (r ? [r[1] - r[0] + 1] : [])))) + 1
-  const light = (x: number, y: number) => Math.min(g.d[(y - 1) * w + x], g.d[y * w + x], g.d[(y + 1) * w + x])
+  const pale = (x: number, y: number) => Math.min(g.d[(y - 1) * w + x], g.d[y * w + x], g.d[(y + 1) * w + x])
   const paper = mid([...g.d.filter((_, i) => i % 37 === 0)])
   const thin: { short: boolean; cells: [number, number, number][] }[] = []
   let [open, shut] = [0, 0] // 横线到数字旁边是断开的，还是穿过去的
@@ -336,52 +403,118 @@ async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, 
         continue
       }
       if (cells.length > gap * 0.6 && !(r && r[1] - r[0] > gap * 1.1)) { // 碰到小节线、符干的不算
-        const line = mid(cells.map(c => light(c[0], y)))
-        Math.max(...[0, 1, 2].map(o => light(x + o, y))) > line + (paper - line) * 0.35 ? open++ : shut++
+        const line = mid(cells.map(c => pale(c[0], y)))
+        Math.max(...[0, 1, 2].map(o => pale(x + o, y))) > line + (paper - line) * 0.35 ? open++ : shut++
       }
       if (cells.length) thin.push({ short: cells.length <= gap * 0.6, cells })
       cells = []
     }
   }
-  const clean = b.slice()
-  // 断开的，数字里面的细笔画不能当横线擦掉
-  for (const c of thin) if (!c.short || shut > open * 2) for (const [x, p, q] of c.cells) for (let v = p; v <= q; v++) clean[v * w + x] = 0
+  const wipe = (all: boolean) => {
+    const out = b.slice()
+    for (const c of thin) if (!c.short || all) for (const [x, p, q] of c.cells) for (let v = p; v <= q; v++) out[v * w + x] = 0
+    return out
+  }
 
-  /** 小节线：从第一根线通到最后一根，而且不再往下（往下的是符干） */
-  const bar = (x: number) => [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12].some(lean => { // 照片里竖线会斜
-    const dark = (from: number, to: number) => range(Math.round(from), Math.round(to)).filter(y => {
-      const at = y * w + Math.round(x + lean * (y - (top + low) / 2))
-      return b[at] || b[at + 1]
-    }).length / (to - from)
-    return dark(top, low) > 0.93 && dark(low + gap * 0.25, low + gap * 0.75) < 0.5
-  })
+  /** 从第一根线通到最后一根的竖线。正好两头齐、上下一样粗的是小节线；两头都冒出去的是扫弦的箭头；一直往下的是符干，不算 */
+  const stem = (x: number) => range(x - 3, x + 5).some(u => range(Math.round(low + gap * 0.3), Math.round(low + gap * 0.8)).filter(y => faint[y * w + u]).length > gap * 0.35)
+  const thick = (x: number, y: number) => {
+    let [l, r] = [x, x]
+    while (b[y * w + l - 1]) l--
+    while (b[y * w + r]) r++
+    return r - l
+  }
+  const pole = (x: number): { arrow: boolean; on: (y: number) => number; thick: number } | undefined => {
+    for (const lean of [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12]) { // 照片里竖线会斜
+      const on = (y: number) => Math.round(x + lean * (y - (top + low) / 2))
+      const dark = (from: number, to: number) => {
+        const all = range(Math.round(from), Math.max(Math.round(from) + 1, Math.round(to)))
+        return all.filter(y => faint[y * w + on(y)] || faint[y * w + on(y) + 1]).length / all.length
+      }
+      if (dark(top, low) <= 0.93) continue
+      if (stem(on(low))) return
+      const arrow = dark(top - gap * 0.3, top - T / 2) > 0.7 && dark(low + T / 2, low + gap * 0.25) > 0.7
+      const inner = arrow ? gap * 0.7 : 0 // 箭头那一截本来就宽，不看
+      const between = range(Math.round(top + inner), Math.round(low - inner)).filter(y => ys.every(l => Math.abs(y - l) > T))
+      const black = between.map(y => paper - Math.min(...[-1, 0, 1, 2].map(o => g.d[y * w + on(y) + o]))).sort((p, q) => p - q)
+      if (black[Math.floor(black.length * 0.1)] < mid(black) * 0.5) return // 数字和数字之间会淡下去，竖线一路都一样黑
+      const all = between.map(y => thick(on(y), y)).filter(Boolean).sort((p, q) => p - q)
+      const [thin, fat] = [0.1, 0.9].map(q => all[Math.floor(all.length * q)])
+      if (fat > mid(all) * 1.3 + 1.5 || (mid(all) > gap * 0.3 && fat - thin > 1) || (arrow && (mid(all) > gap * 0.35 || fat - thin > 2))) return // 粗细不匀，是叠在一起的数字糊成了一条
+      return { arrow, on, thick: mid(all) }
+    }
+  }
+  const poles = range(s.x0, s.x1 + 1).map(pole)
+  const bar = (x: number) => !!poles[x - s.x0] && !range(x - s.x0 - 3, x - s.x0 + 4).some(i => poles[i]?.arrow)
   const edge = range(s.x0, Math.round(s.x0 + gap * 6)).findLast(bar) ?? s.x0 // 起头的竖线，再往左是乐器名
+  /** 从擦掉横线的图里找数字、认数字。all：短的细笔画也当横线擦 */
+  const look = async (all: boolean) => {
+    const clean = wipe(all)
+    // 小节线擦掉；箭头连同它和数字之间那一小截横线一起擦掉
+    for (const p of poles) if (p) {
+      const r = p.arrow ? gap * 0.3 : p.thick / 2 + 1
+      for (let y = Math.max(0, Math.round(top - gap * 0.7)); y < low + gap * 0.7; y++) for (let u = Math.round(p.on(y) - r); u <= p.on(y) + r; u++) clean[y * w + u] = 0
+    }
 
-  // 最左边竖着三个胖字是 TAB，再往右特别大的是拍号，都不是要弹的
-  const spots = blobs(clean, w, { x0: edge, y0: top - gap, x1: Math.min(w, s.x1 + 2), y1: low + gap })
-  const marks = spots.filter(o => tall(o) > gap * 0.7 && wide(o) > gap * 0.3).sort((p, q) => p.x0 - q.x0)
-  const tab = marks.filter(o => tall(o) < gap * 2 && Math.abs(cx(o) - cx(marks[0])) < gap * 0.6)
-  const from = tab.length === 3 && tab.reduce((n, o) => n + wide(o) / tall(o), 0) > 2.1 ? Math.max(...tab.map(o => o.x1)) : edge
-  const sign = marks.filter(o => wide(o) > gap * 0.75 && tall(o) > gap * 1.2 && o.x0 >= from && o.x0 < from + gap * 4)
-  const near = spots.filter(o => o.x0 >= from && !sign.some(m => o.x0 >= m.x0 && o.x1 <= m.x1)).flatMap((o, of) => {
-    if (tall(o) < gap * 1.35) return [{ ...o, of, cut: false }]
-    // 照片一糊，上下叠着的数字、数字和符干会粘在一起，从两根弦中间切开
-    return ys.flatMap(y => blobs(clean, w, { ...o, y0: Math.max(o.y0, Math.round(y - gap / 2)), y1: Math.min(o.y1, Math.round(y + gap / 2)) })).filter(o => wide(o) > gap * 0.3).map(o => ({ ...o, of, cut: true }))
-  }).filter(o => tall(o) > gap * 0.4 && wide(o) > gap * 0.08 && wide(o) < gap * 1.2)
-    .map(o => ({ ...o, line: ys.findIndex(y => Math.abs(cy(o) - y) < gap * 0.33) })).filter(o => o.line >= 0).sort((p, q) => p.x0 - q.x0)
-  const names = await read.each({ ...g, d: g.d.map((v, i) => (b[i] && !clean[i] ? paper : v)) }, near, '0123456789xXhp')
+    // 最左边竖着三个胖字是 TAB，再往右特别大的是拍号，都不是要弹的
+    const spots = blobs(clean, w, { x0: edge, y0: top - gap, x1: Math.min(w, s.x1 + 2), y1: low + gap })
+    const marks = spots.filter(o => tall(o) > gap * 0.7 && wide(o) > gap * 0.3).sort((p, q) => p.x0 - q.x0)
+    const tab = marks.filter(o => tall(o) < gap * 2 && Math.abs(cx(o) - cx(marks[0])) < gap * 0.6)
+    const from = tab.length === 3 && tab.reduce((n, o) => n + wide(o) / tall(o), 0) > 2.1 ? Math.max(...tab.map(o => o.x1)) : edge
+    const sign = marks.filter(o => wide(o) > gap * 0.75 && tall(o) > gap * 1.2 && o.x0 >= from && o.x0 < from + gap * 4)
+    const near = spots.filter(o => o.x0 >= from && !sign.some(m => o.x0 >= m.x0 && o.x1 <= m.x1)).flatMap((o, of) => {
+      if (tall(o) < gap * (ys.some(y => Math.abs(cy(o) - y) < gap * 0.15) ? 1.35 : 1.1)) return [{ ...o, of, cut: false }]
+      // 照片一糊，上下叠着的数字、数字和符干会粘在一起。从两根弦中间墨最少的那一行切开
+      const dim = (y: number) => range(o.x0, o.x1).reduce((n, x) => n + (b[y * w + x] && !clean[y * w + x] ? 0 : 255 - (g.d[y * w + x] ?? 255)), 0)
+      const cut = (y: number) => range(Math.round(y - gap * 0.25), Math.round(y + gap * 0.25) + 1).reduce((a, v) => (dim(v) < dim(a) ? v : a), Math.round(y))
+      const cuts = ys.slice(1).map((y, i) => cut((y + ys[i]) / 2)).filter(y => y > o.y0 + gap * 0.3 && y < o.y1 - gap * 0.3)
+      const black = (y: number, x0 = o.x0, x1 = o.x1) => paper - Math.min(...range(x0, x1).map(x => g.d[y * w + x] ?? paper))
+      if (wide(o) > gap * 0.95 && cuts.length > 1 && cuts.every(y => black(y) > mid(range(o.y0, o.y1).map(y => black(y))) * 0.75)) { // 刀口处照样黑，又比数字宽：是扫弦的波浪线粘着数字，只留右边
+        const full = (x: number) => range(o.y0, o.y1).reduce((n, y) => n + 255 - g.d[y * w + x], 0)
+        o = { ...o, x0: range(Math.round(o.x0 + gap * 0.4), Math.round(o.x1 - gap * 0.35)).reduce((a, x) => (full(x) < full(a) ? x : a)) + 1 }
+      }
+      return ys.flatMap(y => blobs(clean, w, { ...o, y0: Math.max(o.y0, cut(y - gap / 2)), y1: Math.min(o.y1, cut(y + gap / 2)) })).filter(o => wide(o) > gap * 0.3).map(o => ({ ...o, of, cut: true }))
+    }).sort((p, q) => p.y0 - q.y0).reduce<(Box & { of: number; cut: boolean })[]>((a, o) => { // 一个数字断成上下两截的，拼回去
+      const p = a.findLast(p => Math.min(o.x1, p.x1) - Math.max(o.x0, p.x0) > Math.min(wide(o), wide(p)) * 0.6 && o.y1 - p.y0 < gap * 1.05 && ys.some(y => Math.abs((o.y1 + p.y0) / 2 - y) < gap * 0.25))
+      if (!p) return [...a, o]
+      Object.assign(p, { x0: Math.min(o.x0, p.x0), x1: Math.max(o.x1, p.x1), y1: Math.max(o.y1, p.y1) })
+      return a
+    }, []).filter(o => tall(o) > gap * 0.4 && wide(o) > gap * 0.15 && wide(o) < gap * 1.2)
+      .filter(o => o.x0 > edge + gap || cy(o) > top - gap * 0.15) // 行首线上面的小字是小节号
+      .map(o => ({ ...o, line: ys.findIndex(y => Math.abs(cy(o) - y) < gap * 0.33) })).filter(o => o.line >= 0).sort((p, q) => p.x0 - q.x0)
+      .filter((o, i, a) => !a.some((p, j) => p.line === o.line && Math.min(o.x1, p.x1) - Math.max(o.x0, p.x0) > wide(o) * 0.5 && (wide(p) > wide(o) || (wide(p) === wide(o) && j < i)))) // 切的时候捎带进来的邻居
+    const names = await read.each({ ...g, d: g.d.map((v, i) => (b[i] && !clean[i] ? paper : v)) }, near, '0123456789xXhpAT')
+    near.forEach((o, i) => {
+      if (o.x0 > edge + gap * 4) names[i] = names[i].replace('T', '7')
+      else if (near.some((p, j) => /[AT]/.test(names[j]) && Math.abs(cx(p) - cx(o)) < gap * 0.6)) names[i] = '' // 行首竖着的 TAB
+    })
+    const sure = read.sure
+    return { near, names, sure, all: sure.reduce((p, q) => p + q, 0) / near.length, tab, sign }
+  }
+  // 横线到数字旁边断开的，数字里面的细笔画不能当横线擦；穿过去的才要擦。看不准就两种都试
+  let seen = await look(shut > open)
+  if (Math.min(open, shut) > Math.max(open, shut) * 0.15) {
+    const other = await look(shut <= open)
+    if (other.all > seen.all) seen = other
+  }
+  const { near, names, sure, tab, sign } = seen
   const notes: { x: number; line: number; fret: string; x0: number; x1: number }[] = []
   const H = mid(near.filter((_, i) => /\d/.test(names[i])).map(tall))
-  /** 扫弦的波浪线一截一截都像 2：同一团切出来全是同一个数，右边还紧挨着真的数字 */
+  /** 扫弦的波浪线一截一截都像 2：同一团切出来，右边还紧挨着真的数字 */
   const wave = (o: (typeof near)[0]) => {
-    const own = near.flatMap((n, i) => (n.of === o.of && names[i] ? [names[i]] : []))
-    return own.length > 1 && own[0] !== '1' && own.every(n => n === own[0]) && near.some(n => n.of !== o.of && n.line === o.line && n.x0 > o.x0 && n.x0 - o.x1 < gap * 0.6)
+    const own = near.flatMap((n, i) => (n.of === o.of ? [names[i]] : []))
+    return own.length > 1 && own.filter(n => n === '2').length >= own.length / 2 && near.some((n, i) => n.of !== o.of && /\d/.test(names[i]) && n.line === o.line && n.x0 > o.x0 && n.x0 - o.x1 < gap * 0.6)
+  }
+  /** 像 1，但上面和下面都接着往前走，其实是一截竖线 */
+  const shaft = (o: Box) => {
+    const dark = (y: number) => paper - Math.min(...range(o.x0, o.x1).map(x => g.d[y * w + x] ?? paper))
+    return Math.min(dark(o.y0 - 1), dark(o.y1)) > dark(Math.round(cy(o))) * 0.6
   }
   near.forEach((o, i) => {
-    if (o.cut && wave(o)) return
+    if ((o.cut && wave(o)) || (names[i] === '1' && (sure[i] < 0.85 || shaft(o)))) return // 竖线的残段也像 1，但没那么像
     if (!/\d/.test(names[i]) || tall(o) > H * 1.2 || tall(o) < H * 0.75) return
     const p = notes.findLast(n => n.line === o.line)
-    if (p && p.fret.length < 2 && o.x0 - p.x1 < gap * 0.22 && +(p.fret + names[i]) < 25 && p.fret !== '0') {
+    if (p && p.fret.length < 2 && o.x0 - p.x1 < gap * 0.32 && +(p.fret + names[i]) < 25 && p.fret !== '0') {
       p.fret += names[i]
       p.x = (p.x + cx(o)) / 2
       p.x1 = o.x1
@@ -403,9 +536,9 @@ async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, 
     const from = Math.round(low + gap * 0.4)
     const long = (u: number) => {
       let y = from
-      while (y < low + gap * 1.3 && !b[y * w + u]) y++ // 最下面那根弦上有数字，符干从数字下面才开始
+      while (y < low + gap * 1.3 && !faint[y * w + u]) y++ // 最下面那根弦上有数字，符干从数字下面才开始
       const at = y
-      while (y < h - 1 && (b[y * w + u] || b[(y + 1) * w + u])) y++
+      while (y < h - 2 && (faint[y * w + u] || faint[(y + 1) * w + u] || faint[(y + 2) * w + u])) y++
       return y - at > gap * 0.4 ? y : 0
     }
     const stem = range(Math.round(x - gap * 0.35), Math.round(x + gap * 0.35) + 1).reduce((a, u) => (long(u) > long(a) ? u : a))
@@ -413,32 +546,41 @@ async function readStaff(read: Reader, page: Gray, inked: Uint8Array, s: Staff, 
     const count = (u: number) => {
       let [n, on] = [0, 0]
       for (let y = from; y < Math.min(h, long(stem) + gap * 0.3); y++) {
-        on = b[y * w + u] ? on + 1 : 0
+        on = range(Math.min(u, stem), Math.max(u, stem) + 1).every(x => b[y * w + x]) ? on + 1 : 0 // 和符干连着的才是横杠，附点是分开的
         if (on === Math.max(2, Math.round(gap * 0.12))) n++
       }
       return n
     }
-    return 0.5 ** Math.max(count(Math.round(stem - gap * 0.35)), count(Math.round(stem + gap * 0.35)))
+    const end = long(stem)
+    const dot = blobs(b, w, { x0: stem + gap * 0.2, y0: end - gap, x1: stem + gap * 0.8, y1: end + gap * 0.3 }).some(o => wide(o) < gap * 0.3 && tall(o) < gap * 0.3 && o.x0 > stem + gap * 0.2 + 0.5 && o.x1 < stem + gap * 0.8 - 0.5)
+    const right = (y: number) => stem + thick(stem, y) - (stem - range(stem, stem - 9, -1).findLast((x, i, a) => a.slice(0, i + 1).every(v => b[y * w + v]))!) // 这一行的墨往右到哪
+    const flags = Math.max(count(Math.round(stem - gap * 0.35)), count(Math.round(stem + gap * 0.35)))
+    const stuck = !flags && range(end - 4, end + 1).filter(y => b[y * w + stem] && right(y) - right(Math.round(end - gap * 0.6)) >= 2).length > 1 // 附点有时和符干脚下粘在一起
+    return 0.5 ** flags * (dot || stuck ? 1.5 : 1)
   }
-  const text: string[][] = []
+  const bars: { rows: string[]; xs: number[] }[] = []
   for (const k of range(cuts.length - 1)) {
     const own = cols.filter(c => c.x > cuts[k] && c.x < cuts[k + 1])
     if (!own.length) continue
-    const long = own.map(c => beats(c.x))
-    if (long.every(Boolean) && Math.abs(long.reduce((p, q) => p + q) - meter) < 0.01) own.reduce((at, c, i) => ((c.at = at), at + long[i]), 0)
-    else for (const c of own) c.at = ((c.x - own[0].x) / (cuts[k + 1] - own[0].x)) * meter // 符干看不出来，就按间距估
+    const from = Math.max(cuts[k], tab.length === 3 ? Math.max(...tab.map(o => o.x1)) : 0, ...sign.map(o => o.x1))
+    rhythm(own.map(c => c.x), own.map(c => beats(c.x)), from, cuts[k + 1], meter, own[0].notes[0].x0 - from > gap * 2.3).forEach((at, i) => (own[i].at = at))
     const size = (c: (typeof cols)[0]) => Math.max(...c.notes.map(n => n.fret.length))
-    const fine = own.some((c, i) => i && Math.round(c.at * 4) - Math.round(own[i - 1].at * 4) < size(own[i - 1])) ? 8 : 4
+    // 前后两个音之间至少留一格，不然 3 和 3 挨着就成了 33
+    const fine = [4, 8, 12, 16].find(f => own.every((c, i) => !i || Math.round(c.at * f) - Math.round(own[i - 1].at * f) > size(own[i - 1]))) ?? 24
     const rows = ys.map(() => Array<string>(meter * fine).fill('-'))
     let free = 0
     for (const c of own) {
-      const at = Math.min(meter * fine - size(c), Math.max(free, Math.round(c.at * fine)))
-      for (const n of c.notes) rows[n.line].splice(at, n.fret.length, ...n.fret)
-      free = at + size(c)
+      const at = Math.max(free, Math.round(c.at * fine))
+      for (const n of c.notes) range(n.fret.length).forEach(i => (rows[n.line][at + i] = n.fret[i]))
+      free = at + size(c) + 1
     }
-    text.push(rows.map(r => r.join('')))
+    const long = Math.max(...rows.map(r => r.length))
+    bars.push({ rows: rows.map(r => Array.from({ length: long }, (_, i) => r[i] ?? '-').join('')), xs: own.map(c => c.x) })
   }
-  return range(0, text.length, 2).map(i => [...(ys.length === 6 ? 'eBGDAE' : 'AECG')].map((n, r) => `${n}|${text.slice(i, i + 2).map(t => t[r]).join('|')}|`).join('\n'))
+  return range(0, bars.length, 2).map(i => ({
+    text: [...(ys.length === 6 ? 'eBGDAE' : 'AECG')].map((n, r) => `${n}|${bars.slice(i, i + 2).map(t => t.rows[r]).join('|')}|`).join('\n'),
+    xs: bars.slice(i, i + 2).flatMap(t => t.xs),
+  }))
 }
 
 // ---------- 简谱 ----------
@@ -567,6 +709,7 @@ export async function readSheet(read: Reader, photo: Gray, tick: (done: number) 
   const b = ink(g)
   tick(0.1)
   const lines = staves(g)
+  const light = lines.length ? ink(g, 0.94) : b
   const items = await read.all(g, n => tick(0.2 + n * 0.6), i => lines.some(s => cy(i) > s.ys[0] - s.gap * 0.6 && cy(i) < s.ys.at(-1)! + s.gap * 0.6 && cx(i) > s.x0 - s.gap * 2 && cx(i) < s.x1 + s.gap))
   // 单个字母的和弦，找字那步常漏掉：有和弦的那些行，从像素里再补一遍
   const lost = rowsOf(items).filter(r => r.items.filter(chordsIn).length > r.items.length * 0.6).flatMap(r => {
@@ -587,10 +730,24 @@ export async function readSheet(read: Reader, photo: Gray, tick: (done: number) 
   const words = han > rows.filter((r, i) => !chords[i] && /[a-z]{4}/i.test(text(r))).length ? /[\u4e00-\u9fff]/ : /[\u4e00-\u9fff]|[a-z]{2}/i
   const lyric = rows.map((r, i) => !chords[i] && !nums[i] && words.test(text(r).replace(/[x×oq]{2,}|[一二三口日工土□丨]/gi, '')) && !/[:：=@©]|www|http|\.com|公众号|微信|微博|淘宝|优酷|youku|qq群|扫码|^[x\d]+$|^[(（【[]?(前奏|间奏|尾奏|主歌|副歌|verse|chorus|intro|bridge|outro)/i.test(text(r)))
 
+  // 歌词里单独隔开的一个字，找字那步也常漏：没人认领的墨迹再认一遍
+  for (const [i, r] of rows.entries()) if (lyric[i] && /[\u4e00-\u9fff]{2}/.test(text(r))) {
+    const t = mid(r.items.map(tall))
+    const y = mid(r.items.map(cy))
+    const rest = blobs(b, g.w, { x0: 0, y0: Math.max(0, y - t * 0.55), x1: g.w, y1: Math.min(g.h, y + t * 0.55) }).filter(o => !r.items.some(i => i.x0 < o.x1 && i.x1 > o.x0)).sort((p, q) => p.x0 - q.x0).reduce<Box[]>((a, o) => {
+      const p = a.at(-1)
+      if (!p || o.x1 - p.x0 > t * 1.15) return [...a, { ...o }]
+      Object.assign(p, { x1: Math.max(p.x1, o.x1), y0: Math.min(p.y0, o.y0), y1: Math.max(p.y1, o.y1) })
+      return a
+    }, []).filter(o => tall(o) > t * 0.5 && wide(o) > t * 0.4)
+    const more = rest.length && rest.length < 12 ? await read.lines(g, rest.map(o => ({ x: Math.max(0, Math.round(o.x0 - t * 0.15)), y: Math.max(0, Math.round(y - t / 2)), width: Math.round(wide(o) + t * 0.3), height: Math.round(t) }))) : []
+    r.items = [...r.items, ...more.filter(i => /^[\u4e00-\u9fff]$/.test(str(i.chars).trim()))].sort((p, q) => p.x0 - q.x0)
+  }
+
   // 开头：歌名是最上面字最大的一行，再找速度、拍号、调
   const start = Math.min(...rows.filter((_, i) => chords[i] || nums[i]).map(r => r.y0), ...lines.map(s => s.ys[0]))
   const above = rows.filter(r => r.y0 < start)
-  const all = above.map(text).join(' ')
+  const all = above.map(r => text(r).replace(/^\D?[:：](?=\d{2,3}$)/, '=')).join(' ').replace(/(\d)[oO](?!\w)/g, '$10') // 80 有时认成 8o
   const big = above.flatMap(r => r.items).filter(i => /[\u4e00-\u9fff]|[a-z]{2}/i.test(str(i.chars)) && !/[:：=@/]|\.com|tuning|moderate/i.test(str(i.chars)))
   const size = Math.max(0, ...big.map(tall))
   const title = above.find(r => r.items.some(i => big.includes(i) && tall(i) === size))
@@ -601,10 +758,35 @@ export async function readSheet(read: Reader, photo: Gray, tick: (done: number) 
   const key = /1=([#b♯♭]?[A-G][#b♯♭]?)/.exec(all)?.[1]
   const heading = () => [name && `歌名：${name}`, pace && `速度：${pace}`, `拍号：${Math.ceil(meter)}/4`].filter(Boolean).join('\n')
 
+  /** 一行歌词拆成一个个字（英文是一个个词），带横坐标 */
+  const sung = (r: Row): Char[] => {
+    const cn = /[\u4e00-\u9fff]{2}/.test(text(r)) // 中文歌词里夹着的单个字母是力度记号
+    const out = r.items.flatMap(it => it.chars.reduce<Char[]>((a, c, i) => {
+      const was = it.chars[i - 1]
+      if (!cn && /[a-z']/i.test(c.c) && was && /[a-z']/i.test(was.c)) a.at(-1)!.c += c.c
+      else if ((cn ? /[\u4e00-\u9fff—–-]/ : /[a-z]/i).test(c.c)) a.push({ ...c, c: c.c.replace(/[—–-]/, '一') })
+      return a
+    }, []))
+    // 单独一个「一」太扁，识字模型常漏掉
+    const t = tall(r)
+    for (const o of blobs(b, g.w, { x0: 0, y0: Math.max(0, r.y0), x1: g.w, y1: Math.min(g.h, r.y1) })) if (wide(o) > t * 0.4 && tall(o) < t * 0.25 && Math.abs(cy(o) - cy(r)) < t * 0.25 && out.every(c => Math.abs(c.x - cx(o)) > t * 0.5)) out.push({ c: '一', x: cx(o) })
+    return out.sort((p, q) => p.x - q.x)
+  }
   const found: Found[] = []
   const five = lines.filter(s => s.ys.length === 5).length
   const tabs: string[] = []
-  for (const s of lines) if (s.ys.length !== 5) tabs.push(...await readStaff(read, g, b, s, Math.ceil(meter)))
+  for (const s of lines) if (s.ys.length !== 5) {
+    const parts = (await readStaff(read, g, b, light, s, Math.ceil(meter)))
+    const under = rows.find((r, i) => lyric[i] && cy(r) > s.ys.at(-1)! + s.gap)
+    const near = under && !lines.some(o => o !== s && o.ys[0] > s.ys[0] && o.ys[0] < under.y0) && !rows.some((r, i) => nums[i] && r.y0 > s.ys.at(-1)! + s.gap && r.y0 < under.y0)
+    const words = near && /[\u4e00-\u9fff]{2}|[a-z]*[aeiou][a-z]+.*[a-z]*[aeiou][a-z]{2}/i.test(text(under)) ? sung(under) : [] // 符干有时认成 LLI
+    const at = parts.flatMap(p => p.xs)
+    const each = seat(words, at).split(' ')
+    for (const p of parts) {
+      const own = each.splice(0, p.xs.length)
+      tabs.push(p.text + (own.some(c => c && c !== '_') ? `\n${own.join(' ')}${own.some(c => c.length > 1) ? ' _' : ''}` : ''))
+    }
+  }
   tick(0.9)
 
   const tune: string[] = []
@@ -616,19 +798,10 @@ export async function readSheet(read: Reader, photo: Gray, tick: (done: number) 
     tune.push(got.text)
     const under = rows.find((q, k) => k > i && lyric[k])
     if (!under || under.y0 - r.y1 > tall(r) * 2 || rows.some((q, k) => nums[k] && q.y0 > r.y1 && q.y0 < under.y0)) continue
-    // 每个字放到正上方的音下面，没有字的音写 _
-    const words = Array<string>(got.xs.length).fill('_')
-    for (const c of under.items.flatMap(i => i.chars)) if (/[\u4e00-\u9fff—–-]/.test(c.c)) words[got.xs.reduce((a, x, k) => (Math.abs(x - c.x) < Math.abs(got.xs[a] - c.x) ? k : a), 0)] = c.c.replace(/[—–-]/, '一')
-    // 单独一个「一」太扁，识字模型常漏掉
-    const t = tall(under)
-    for (const o of blobs(b, g.w, { x0: 0, y0: Math.max(0, under.y0), x1: g.w, y1: Math.min(g.h, under.y1) })) if (wide(o) > t * 0.4 && tall(o) < t * 0.25 && Math.abs(cy(o) - cy(under)) < t * 0.25) {
-      const k = got.xs.findIndex(x => Math.abs(x - cx(o)) < t * 0.4)
-      if (words[k] === '_') words[k] = '一'
-    }
-    if (words.some(c => c !== '_')) tune.push(words.join(' '))
+    tune.push(seat(sung(under), got.xs)) // 每个字放到正上方的音下面，没有字的音写 _
   }
 
-  if (!timing) { // 没认出拍号，就数一数简谱每小节几拍，取最常见的
+  if (!timing && !tabs.length) { // 没认出拍号，就数一数简谱每小节几拍，取最常见的
     const bars = tune.filter(l => /\d/.test(l)).flatMap(l => l.split('|').slice(0, -1)).map(bar => bar.trim().split(/\s+/).reduce((n, t) => n + (/\d/.test(t) ? 0.5 ** (t.split('_').length - 1) * (t.endsWith('.') ? 1.5 : 1) : t === '-' ? 1 : 0), 0))
     const beats = mid(bars)
     if (bars.length > 3 && beats >= 2 && beats <= 6) meter = Math.round(beats)
@@ -644,13 +817,13 @@ export async function readSheet(read: Reader, photo: Gray, tick: (done: number) 
       else song.push(weave(chords[i]!, sentence(rows[next])))
     } else if (lyric[i] && !busy && !chords[rows.findLastIndex((_, k) => k < i && (!!chords[k] || lyric[k]))]) song.push(str(sentence(r)))
   })
-  const sung = song.filter(l => /\][^[]*[^\s[\]]/.test(l)).length // 和弦底下真有歌词的行
+  const good = song.filter(l => /\][^[]*[^\s[\]]/.test(l)).length // 和弦底下真有歌词的行
   const marks = (list: string[], re: RegExp) => list.join('').match(re)?.length ?? 0
   const all3 = { 和弦: chords.flat().filter(Boolean).length, 线谱: marks(tabs, /\d/g), 简谱: marks(tune, /[1-7]/g) }
   if (all3.和弦 > 3 || (all3.和弦 > 1 && !busy)) found.push({ kind: '和弦', head, text: song.join('\n') })
   if (all3.线谱 > 5) found.push({ kind: '线谱', head, text: tabs.join('\n\n') })
   if (all3.简谱 > 5 && all3.简谱 > all3.线谱 * 0.3) found.push({ kind: '简谱', head, text: (key ? `1=${key}\n` : '') + tune.join('\n') }) // 太少的是线谱上的小节号
-  if (found[0]?.kind === '和弦' && (sung < (busy ? 2 : 1) || sung < song.length * 0.4)) found.push(found.shift()!) // 没有歌词的和弦名，多半是线谱上面顺带标的
+  if (found[0]?.kind === '和弦' && (good < (busy ? 2 : 1) || good < song.length * 0.4)) found.push(found.shift()!) // 没有歌词的和弦名，多半是线谱上面顺带标的
   tick(1)
   if (found.length) return found
   throw new Error(five ? '这是五线谱，暂时认不了。有和弦、六线谱或简谱的版本可以试试。' : items.length ? '认出了字，但没找到和弦、线谱或简谱。' : '没看清。把谱子摆平，光线亮一点，拍满画面再试一次。')

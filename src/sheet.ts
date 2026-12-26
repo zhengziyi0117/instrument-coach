@@ -13,6 +13,7 @@ type Hit = [number, string] // [第几拍, 和弦名]
 const GUITAR = [64, 59, 55, 50, 45, 40] // 六根空弦的音高，从六线谱最上面一行往下
 /** 认得的文字线谱：从上到下的弦名 → 空弦音高 */
 const TABS: Record<string, number[]> = { AECG: [69, 64, 60, 67], EBGDAE: GUITAR, GDAE: [43, 38, 33, 28] }
+const HIGH: Record<string, number> = { AECG: 18, EBGDAE: 24, GDAE: 24 } // 琴颈最多几品
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
 const snap = (x: number) => Math.round(x * 4) / 4
@@ -53,7 +54,7 @@ function strums(x: Instrument, song: Song, spans: Hit[]) {
   spans.forEach(([from, name], k) => {
     const c = x.find(name)
     if (!c) return add(song.notes, cannot(x, name))
-    for (let b = from; b < (spans[k + 1]?.[0] ?? song.end) - 0.01; b++) song.events.push({ b, name, ...c })
+    for (let b = from; b < (spans[k + 1]?.[0] ?? song.end) - 0.01; b++) song.events.push({ ...c, b, name })
   })
 }
 
@@ -68,6 +69,7 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
   let b = 0
   let pending = '' // 上一行是纯和弦行，等着和下面的歌词对齐
   let tab: [string, string][] = []
+  let starts: number[] = [] // 刚读完的线谱每个音在第几拍，等着配下面一行歌词
   const lines = text.replaceAll('\r', '').replaceAll('\t', '    ').replaceAll('　', '  ').split('\n')
   ;[...lines, ''].forEach((line, k) => {
     const no = k + 1
@@ -83,7 +85,8 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
         }
         if (!TABS[kind]) out.notes.push(`第 ${no} 行附近的线谱，定弦 ${kind} 不认识，已跳过`)
         else {
-          b = addTab(x, out, tab, b, tune, hits, kind)
+          starts = []
+          b = addTab(x, out, tab, b, tune, hits, kind, starts)
           if (kind !== x.tab) add(out.notes, `${{ AECG: '尤克里里谱', EBGDAE: '吉他谱', GDAE: '贝斯谱' }[kind]}：和弦照弹，其余每下只留最高的音`)
         }
         tab = []
@@ -94,6 +97,15 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
     if (tab.length) {
       out.notes.push(`第 ${no} 行附近的四线谱或六线谱缺了几行，已跳过`)
       tab = []
+    }
+    if (starts.length && line.trim()) {
+      const words = tokens(line)
+      if (/[_\u4e00-\u9fff]/.test(line) && !line.includes('[')) {
+        words.slice(0, starts.length).forEach((text, i) => text !== '_' && out.words.push({ b: starts[i], text }))
+        starts = []
+        return
+      }
+      starts = []
     }
     if (isJianpu(line)) return // 和弦谱里夹着的简谱行；整篇都是简谱的在最后处理
     if (chordRow(line)) {
@@ -133,7 +145,7 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
   for (const [at, was] of hits) {
     const name = moved % 12 ? up(was, moved) : was
     const c = x.find(name)
-    if (c) out.events.push({ b: at, name, ...c })
+    if (c) out.events.push({ ...c, b: at, name })
     else add(out.notes, cannot(x, name))
   }
   out.events.sort((p, q) => p.b - q.b)
@@ -261,6 +273,9 @@ export function four(text: string, to: string): string {
   return text.replace(new RegExp(`(?<!^B[|:-].*\\n)^${[...from].join(row)}(?=[|:-])`, 'gim'), (_, ...r) => [...to].map((n, i) => n + (i < 3 ? r[i] : '')).join(''))
 }
 
+/** 一个音对一格的歌词：有 _ 占位的按空格分，没有的一个字一个字分 */
+const tokens = (line: string) => (/(^|\s)_(\s|$)/.test(line) ? line.trim().split(/\s+/) : syllables(line))
+
 /** "A|--0--3--|" → [弦名, 内容]；不是四线谱、六线谱返回 null */
 function tabRow(line: string): [string, string] | null {
   const s = line.trim()
@@ -270,7 +285,7 @@ function tabRow(line: string): [string, string] | null {
 }
 
 /** 是这件乐器自己的线谱就照弹；别的乐器的，三个音以上凑得成和弦的放进 hits，其余每下只留最高音放进 tune */
-function addTab(x: Instrument, out: Song, rows: [string, string][], b: number, tune: Map<number, number>, hits: Hit[], kind: string): number {
+function addTab(x: Instrument, out: Song, rows: [string, string][], b: number, tune: Map<number, number>, hits: Hit[], kind: string, starts: number[]): number {
   const digit = (s: string | undefined) => !!s && /\d/.test(s)
   const wide = Math.max(...rows.map(r => r[1].length))
   const first = rows[0][1]
@@ -286,9 +301,11 @@ function addTab(x: Instrument, out: Song, rows: [string, string][], b: number, t
     for (let c = c0; c < c1; ) {
       const got = new Map<number, number>()
       let step = 1
+      // 连着的两个数字一般是一个两位数。但琴上没有 33 品，那是两个 3 挨在一起
+      const apart = rows.some(([, s]) => digit(s[c]) && digit(s[c + 1]) && (s[c] === '0' || +s.slice(c, c + 2) > HIGH[kind] || digit(s[c + 2])))
       rows.forEach(([, s], i) => {
         if (!digit(s[c])) return
-        const two = digit(s[c + 1])
+        const two = !apart && digit(s[c + 1])
         got.set(i, +s.slice(c, c + (two ? 2 : 1)))
         if (two) step = 2
       })
@@ -299,6 +316,7 @@ function addTab(x: Instrument, out: Song, rows: [string, string][], b: number, t
     if (found.length > beats * 4) beats = Math.ceil(found.length / 2 / beats) * beats // 一小节塞不下，是没画小节线的谱，按每下半拍算
     for (const [c, got] of found) {
       let at = b + Math.max(0, snap(((c - c0 - lead) / Math.max(1, span - lead)) * beats))
+      starts.push(at)
       if (kind !== x.tab) {
         const ps = [...got].map(([i, f]) => TABS[kind][i] + f)
         const name = ps.length > 2 ? named(ps) : ''
@@ -367,7 +385,7 @@ function addJianpu(out: Song, lines: string[], tune: Map<number, number>, fixed:
         else if (',，\u0323'.includes(ch)) bend(-12)
       }
     } else if (starts.length) {
-      const words = syllables(line)
+      const words = tokens(line)
       words.slice(0, starts.length).forEach((text, i) => text !== '_' && out.words.push({ b: starts[i], text })) // _ 是这个音没有字
       if (words.length) starts = [] // 第二段歌词不管
     }
