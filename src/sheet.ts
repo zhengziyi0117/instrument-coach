@@ -254,6 +254,13 @@ function addLine(out: Song, spans: Hit[], line: string, b: number, per: number, 
 /** 歌词拆字：汉字一个一个，英文按单词，标点丢掉 */
 const syllables = (s: string): string[] => s.replace(/[，。！？、；：～…（）「」《》|-]/g, ' ').match(/[\u2E81-\uFFFF]|[^\s\u2E81-\uFFFF]+/g) ?? []
 
+/** 尤克里里和贝斯都是四根线，照片上分不出来：把四线谱的弦名换成 to 那件的，品不动。六线谱下面四行也叫 GDAE，不能碰 */
+export function four(text: string, to: string): string {
+  const from = to === 'GDAE' ? 'AECG' : 'GDAE'
+  const row = '([|:-].*\\n)'
+  return text.replace(new RegExp(`(?<!^B[|:-].*\\n)^${[...from].join(row)}(?=[|:-])`, 'gim'), (_, ...r) => [...to].map((n, i) => n + (i < 3 ? r[i] : '')).join(''))
+}
+
 /** "A|--0--3--|" → [弦名, 内容]；不是四线谱、六线谱返回 null */
 function tabRow(line: string): [string, string] | null {
   const s = line.trim()

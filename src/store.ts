@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { Kind } from './instruments'
 import type { Tune } from './sheet'
 
-/** 导入的谱：存原谱，换了乐器再打开，会重新变成那件乐器的弹法 */
-export type Saved = { id: number; title: string; text: string; tune?: Tune; per: number; easy: boolean }
+/** 导入的谱：存原谱，换了乐器再打开，会重新变成那件乐器的弹法。kind 是导入时选的乐器，早先存的没有，算尤克里里 */
+export type Saved = { id: number; kind?: Kind; title: string; text: string; tune?: Tune; per: number; easy: boolean }
 export type Src = { lesson: number } | { song: number } | { drill: [string, string] }
 export type Log = { at: number; kind: Kind; title: string; score: number; follow: boolean; src: Src }
 

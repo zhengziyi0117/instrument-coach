@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { BAND, type Instrument, type Kind } from './instruments'
 import type { Found } from './photo'
 import type { Answer, Ask } from './photo.worker'
-import { fromText, fromTune, readMidi, type Tune } from './sheet'
+import { four, fromText, fromTune, readMidi, type Tune } from './sheet'
 import type { Log, Saved, Src } from './store'
 import { Updater } from './Updater'
 
@@ -14,6 +14,15 @@ const KINDS = Object.keys(BAND) as Kind[]
 const best = (logs: Log[], title: string) => {
   const all = logs.filter(l => l.title === title).map(l => l.score)
   return all.length ? <span className="font-semibold text-primary">{Math.max(...all)} 分</span> : undefined
+}
+
+/** 选乐器的一排按钮，琴谱页和导入页用 */
+function Band({ kind, setKind }: { kind: Kind; setKind: (k: Kind) => void }) {
+  return (
+    <Block className="!my-4">
+      <Segmented strong>{KINDS.map(k => <SegmentedButton key={k} active={k === kind} onClick={() => setKind(k)} className="!px-0 whitespace-nowrap max-[350px]:!text-xs">{BAND[k].title}</SegmentedButton>)}</Segmented>
+    </Block>
+  )
 }
 
 /** 左右滑选乐器，下面是这件乐器的课程 */
@@ -56,26 +65,31 @@ export function Lessons({ kind, setKind, logs, onPlay }: { kind: Kind; setKind: 
   )
 }
 
-export function Songs({ inst, songs, logs, setSongs, onImport, onPlay }: { inst: Instrument; songs: Saved[]; logs: Log[]; setSongs: (s: Saved[]) => void; onImport: () => void; onPlay: (s: Src) => void }) {
+export function Songs({ kind, setKind, songs, logs, setSongs, onImport, onPlay }: { kind: Kind; setKind: (k: Kind) => void; songs: Saved[]; logs: Log[]; setSongs: (s: Saved[]) => void; onImport: () => void; onPlay: (s: Src) => void }) {
   const [gone, setGone] = useState<Saved | null>(null)
+  const inst = BAND[kind]
+  const own = (s: Saved) => s.kind ?? 'ukulele'
+  const [mine, rest] = [songs.filter(s => own(s) === kind), songs.filter(s => own(s) !== kind)]
   return (
     <>
       <h1 className="px-5 pt-safe-6 text-3xl font-bold">我的琴谱</h1>
-      <p className="px-5 pt-1 opacity-65">点开会自动换成{inst.title}的弹法，换琴去「练习」</p>
+      <Band kind={kind} setKind={setKind} />
       <Block className="!my-5">
-        <Button large rounded onClick={onImport}><Plus className="me-1 size-5" />导入琴谱</Button>
+        <Button large rounded onClick={onImport}><Plus className="me-1 size-5" />导入{inst.title}琴谱</Button>
       </Block>
-      {songs.length ? (
+      {!mine.length && <p className="px-8 py-6 text-center opacity-55">还没有{inst.title}的谱。<br />拍照、图片、文字谱、MIDI 都能导入。</p>}
+      {[mine, rest].map((some, i) => some.length > 0 && <div key={i}>
+        {i > 0 && <BlockTitle>别的琴的谱，点开换成{inst.title}的弹法</BlockTitle>}
         <List strong inset>
-          {songs.map(s => (
-            <ListItem key={s.id} link chevron={false} title={s.title} subtitle={<span className="opacity-60">{s.tune ? 'MIDI 旋律' : s.text.replace(/^.*[:：].*$/gm, '').trim().slice(0, 18)}</span>} onClick={() => onPlay({ song: s.id })}
+          {some.map(s => (
+            <ListItem key={s.id} link chevron={false} title={s.title} subtitle={<span className="opacity-60">{i > 0 && `${BAND[own(s)].title} · `}{s.tune ? 'MIDI 旋律' : s.text.replace(/^.*[:：].*$/gm, '').trim().slice(0, 18)}</span>} onClick={() => onPlay({ song: s.id })}
               after={<>{best(logs, s.title)}<button aria-label={`删除${s.title}`} className="-my-2 -me-2 grid size-11 place-items-center opacity-50" onClick={e => {
                 e.stopPropagation()
                 setGone(s)
               }}><Trash2 className="size-5" /></button></>} />
           ))}
         </List>
-      ) : <p className="px-8 pt-10 text-center opacity-55">还没有琴谱。<br />拍照、图片、文字谱、MIDI 都能导入。</p>}
+      </div>)}
       <Dialog opened={!!gone} onBackdropClick={() => setGone(null)} title={`删除「${gone?.title}」？`} content="练习记录会留着。"
         buttons={<><DialogButton onClick={() => setGone(null)}>取消</DialogButton><DialogButton strong onClick={() => {
           setSongs(songs.filter(s => s !== gone))
@@ -95,9 +109,15 @@ function Pick({ icon: I, label, onPick, ...rest }: { icon: typeof Camera; label:
 }
 
 const whole = (f: Found) => `${f.head}\n\n${f.text}`
+/** 图里有几种谱时先用哪种：拇指琴琴键上刻的就是简谱，贝斯弹自己的线谱 */
+const first = (found: Found[], x: Instrument) => found.find(f => f.kind === (x.tones.includes('1') ? '简谱' : x.tab === 'GDAE' ? '线谱' : '')) ?? found[0]
+const USUAL: Record<Kind, string> = { ukulele: '和弦谱、四线谱、简谱', guitar: '和弦谱、六线谱、简谱', bass: '四线谱、和弦谱（弹根音）', kalimba: '简谱', piano: '和弦谱、简谱，五线谱还不行' }
 const EXAMPLE = '歌名：小星星\n速度：72\n\nC       F   C\n一闪一闪亮晶晶\nF   C   G7  C\n满天都是小星星'
 
-export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () => void; onSave: (s: Saved) => void }) {
+export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind: Kind; setKind: (k: Kind) => void; onBack: () => void; onSave: (s: Saved) => void }) {
+  const inst = BAND[play]
+  const now = useRef(inst) // 认图要好几秒，中间可能换了乐器
+  now.current = inst
   const [text, setText] = useState('')
   const [tune, setTune] = useState<Tune>()
   const [per, setPer] = useState(4)
@@ -127,7 +147,12 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
   }
   const use = (f: Found) => {
     setKind(f.kind)
-    write(whole(f))
+    write(now.current.tab === 'GDAE' ? four(whole(f), 'GDAE') : whole(f))
+  }
+  const swap = (k: Kind) => {
+    setPlay(k)
+    now.current = BAND[k]
+    if (found.some(f => whole(f) === four(text, 'AECG'))) use(first(found, BAND[k])) // 手改过的字不动
   }
   const scan = (files: File[]) => {
     if (!files.length) return
@@ -141,7 +166,7 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
       setDone(-1)
       if ('oops' in data) return setOops(data.oops)
       setFound(data.found)
-      use(data.found.find(f => f.kind === '简谱' && inst.tones.includes('1')) ?? data.found[0]) // 拇指琴琴键上就是简谱
+      use(first(data.found, now.current))
     }
     const fail = () => {
       setDone(-1)
@@ -172,10 +197,12 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
     write(/歌名|title/i.test(t) ? t : `歌名：${name}\n${t}`)
   }
   const ok = song.events.length > 0
+  const [uke, bass] = [four(text, 'GDAE') !== text, four(text, 'AECG') !== text]
   return (
     <Page colors={{ bgIos: 'bg-transparent' }} className="pb-10">
       <Navbar title="导入琴谱" left={<NavbarBackLink onClick={onBack} />}
         right={<Button rounded inline className="!px-5" disabled={!ok} onClick={() => onSave({ id: Date.now(), title: song.title, text, tune, per, easy })}>开始练</Button>} />
+      <Band kind={play} setKind={swap} />
       <Block className="!my-4 grid grid-cols-2 gap-3">
         <Pick icon={Camera} label="拍照" accept="image/*" capture="environment" onPick={scan} />
         <Pick icon={Image} label="图片" accept="image/*" multiple onPick={scan} />
@@ -214,9 +241,14 @@ export function Import({ inst, onBack, onSave }: { inst: Instrument; onBack: () 
             {song.notes.slice(0, 3).map(n => <p key={n} className="pt-1 opacity-65">{n}</p>)}
           </>
           : text.trim() ? <p className="opacity-65">还没认出内容。和弦要写成 C、Am、G7 这样，放在歌词上面一行，或者写成 [C] 夹在歌词里。</p>
-          : <p className="opacity-65">别的乐器的谱也行，会换成{inst.title}的弹法。没有谱？<button className="font-semibold text-primary" onClick={() => write(EXAMPLE)}>放个例子</button></p>}
+          : <p className="opacity-65">{inst.title}能用{USUAL[play]}，也能用 MIDI。别的琴的谱会换成{inst.title}的弹法。没有谱？<button className="font-semibold text-primary" onClick={() => write(EXAMPLE)}>放个例子</button></p>}
       </div>
       <List strong inset>
+        {!tune && (uke || bass) && <ListItem title="四线谱是" after={
+          <Segmented strong className="w-52">
+            <SegmentedButton active={uke} onClick={() => write(four(text, 'AECG'))}>尤克里里</SegmentedButton>
+            <SegmentedButton active={bass} onClick={() => write(four(text, 'GDAE'))}>贝斯</SegmentedButton>
+          </Segmented>} />}
         {!tune && <ListItem title="每个和弦弹" after={
           <Segmented strong className="w-52">
             {([[4, '4 拍'], [2, '2 拍'], [0, '按字数']] as const).map(([v, t]) => <SegmentedButton key={v} active={per === v} onClick={() => setPer(v)}>{t}</SegmentedButton>)}

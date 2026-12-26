@@ -2,7 +2,7 @@ import { Midi } from '@tonejs/midi'
 import { expect, test } from 'vitest'
 import { simple, spell } from '../src/chords'
 import { BAND } from '../src/instruments'
-import { fromText, fromTune, lesson, readMidi, type Song } from '../src/sheet'
+import { four, fromText, fromTune, lesson, readMidi, type Song } from '../src/sheet'
 
 const uke = BAND.ukulele
 const from = (text: string, per = 4, easy = false) => fromText(uke, text, per, easy)
@@ -66,6 +66,15 @@ test('线谱', () => {
   expect(from('e|-0-|\nB|-1-|\nG|-0-|').events).toEqual([])
   expect(got(from('G|---0-|\nD|-----|\nA|-3---|\nE|-----|'))).toEqual([[0, 60], [2, 67]])
   expect(from('A|-0-|\nD|-1-|\nG|-0-|\nC|-0-|').events).toEqual([])
+})
+
+test('四线谱分尤克里里和贝斯', () => {
+  const uk = '歌名：x\n\nA|--0-|\nE|1---|\nC|----|\nG|---3|\n\nA|--0-|\nE|1---|\nC|----|\nG|---3|'
+  const bs = uk.replace(/^A\|/gm, 'g|').replace(/^E\|/gm, 'D|').replace(/^C\|/gm, 'A|').replace(/^G\|/gm, 'E|').replaceAll('g|', 'G|')
+  expect([four(uk, 'GDAE'), four(bs, 'AECG'), four(uk, 'AECG'), four(bs, 'GDAE')]).toEqual([bs, uk, uk, bs])
+  expect(fromText(BAND.bass, bs).events.map(e => e.frets)).toEqual(from(uk).events.map(e => e.frets)) // 自己的谱照弹，品一样
+  const six = 'e|-0-|\nB|-1-|\nG|-0-|\nD|-2-|\nA|-3-|\nE|---|'
+  expect([four(six, 'AECG'), four(six, 'GDAE')]).toEqual([six, six])
 })
 
 test('换调', () => {

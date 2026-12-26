@@ -55,14 +55,14 @@ export function App() {
           onDone={(score, follow) => setLogs([{ at: Date.now(), kind, title: song.title, score, follow, src: view.src }, ...logs].slice(0, 500))}
         />
       ) : view.page === 'import' ? (
-        <Import inst={inst} onBack={() => history.back()} onSave={s => {
-          setSongs([s, ...songs])
+        <Import kind={kind} setKind={setKind} onBack={() => history.back()} onSave={s => {
+          setSongs([{ ...s, kind }, ...songs])
           play({ song: s.id })
         }} />
       ) : (
         <Page colors={{ bgIos: 'bg-transparent' }} className="pb-28">
           {tab === 0 && <Lessons kind={kind} setKind={setKind} logs={logs} onPlay={play} />}
-          {tab === 1 && <Songs inst={inst} songs={songs} logs={logs.filter(l => l.kind === kind)} setSongs={setSongs} onImport={() => open({ page: 'import' })} onPlay={play} />}
+          {tab === 1 && <Songs kind={kind} setKind={setKind} songs={songs} logs={logs.filter(l => l.kind === kind)} setSongs={setSongs} onImport={() => open({ page: 'import' })} onPlay={play} />}
           {tab === 2 && <Tuner key={kind} inst={inst} />}
           {tab === 3 && <HistoryTab logs={logs} setLogs={setLogs} can={l => !!load(l.src, BAND[l.kind])} onPlay={l => {
             setKind(l.kind)
