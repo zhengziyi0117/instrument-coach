@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { range } from '../src/chords'
 import { Ear } from '../src/ear'
 import { BAND } from '../src/instruments'
 import { Session } from '../src/session'
@@ -21,8 +22,8 @@ function play(kind: keyof typeof BAND, song: Song, follow = false, speed = 1) {
       s.step(1 / 60)
     }
   }
-  const hit = (frets: number[], gain = 1) => { // 重新拨弦会盖掉前一次的余音
-    const add = render(inst, frets, gain)
+  const hit = (frets: number[], gain = 1, sec = 9) => { // 重新拨弦会盖掉前一次的余音。sec：响多久就被闷住
+    const add = render(inst, frets, gain).map((v, i) => v * Math.min(1, Math.exp((sec * 48000 - i) / 300)))
     queue.forEach((v, i) => (add[i] += v * 0.25 * Math.exp(-i / 4000)))
     queue = add
   }
@@ -131,4 +132,23 @@ test('跟节奏从中间开始，先数一小节', () => {
   wait(2)
   expect(s.marks.slice(0, 5)).toEqual(Array(5).fill('skip'))
   expect(s.marks.slice(5).every(m => m === 'good')).toBe(true)
+})
+
+test('手指先碰到弦再弹，也只算一下', () => { // 连着几个一样的音，多算一下就会被直接跳过
+  for (const kind of Object.keys(BAND) as (keyof typeof BAND)[]) {
+    const inst = BAND[kind]
+    const top = inst.none().map((_, i, a) => (i === a.length - 1 ? 0 : -1)) // 最细的弦、最高的键
+    for (const ms of [0, 60, 80, 100, 115]) {
+      const song = { ...lesson(inst, 0), events: range(4).map(b => ({ b, frets: top, name: '', fingers: [] })) }
+      const { s, wait, hit } = play(kind, song)
+      wait(0.5)
+      for (const n of [1, 2, 3]) {
+        if (ms) hit(top, 0.03, 0.03)
+        wait(ms / 1000)
+        hit(top)
+        wait(1.2)
+        expect(s.idx, `${kind} 提前 ${ms} 毫秒碰到，第 ${n} 下`).toBe(n)
+      }
+    }
+  }
 })

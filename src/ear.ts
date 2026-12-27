@@ -58,6 +58,7 @@ export class Ear {
   private quiet = 0.001 // 自适应底噪
   private last = -99999
   private string = -99999 // 最近一次确实是拨弦的时刻
+  private told: Peaks | null = null // 那一下的声音
   private track: Line[] = [] // 调音时最近 0.2 秒的 [时刻, 音高]
   private bars: Float32Array[] = [] // 低音乐器用：最近 80 毫秒的小频谱
   private done = 0
@@ -113,6 +114,10 @@ export class Ear {
           if (this.hits.length) this.hits[this.hits.length - 1] = at
           else this.hits.push(at)
         }
+      } else if (since <= gap && N === 2048 && !inst.deep && since > block * 2 && e > Math.min(...env.slice(1 - Math.round(since / block))) * 4 + this.quiet * 1.5) {
+        this.last = done // 刚才那下静了又响起来：那是手指碰到弦，这下才是真弹的。不挪过来，一下会听成两下
+        this.loud = h
+        this.hits[this.hits.length - 1] = [done - block, done - block]
       } else if (since <= gap) {
         this.loud = Math.max(this.loud, h)
         const up = h / Math.max(highs.at(-1)!, highs.at(-2)!)
@@ -132,6 +137,7 @@ export class Ear {
         if (hit) {
           this.last = done
           this.loud = inst.legato ? e : h
+          if (inst.deep) this.hits = [] // 前一下还没判完又响了：前一下是手指碰到弦
           this.hits.push([at, at])
         }
       }
@@ -155,7 +161,12 @@ export class Ear {
       const hit = { peaks, before, ago: (this.clock - at) / r + LATENCY }
       if (peaks.pure < PURE + (inst.deep || inst.legato ? 0.05 : 0)) continue // 说话、咳嗽、敲桌子不算
       const least = inst.legato ? 0.4 : N === 2048 && !inst.deep && !inst.sustain ? 0.2 : 0
-      if (this.news(hit).top < peaks.top * least) continue // 没有新的音，是余音自己忽大忽小，不算又弹了一下
+      const fresh = this.news(hit)
+      if (fresh.top < peaks.top * least) continue // 没有新的音，是余音自己忽大忽小，不算又弹了一下
+      const key = [...fresh.at].find(e => e[1] === 1)?.[0] ?? 0
+      const old = (this.told?.at.get(key) ?? 0) * (this.told?.top ?? 0)
+      if (inst.legato && at - this.string < r * 2 && peaks.at.get(key)! * peaks.top < old * 0.3) continue // 钢琴高音一个键三根弦，会自己弱下去再涨回来，但远没有刚弹时响
+      this.told = peaks
       this.string = at
       this.onHit(hit)
     }
