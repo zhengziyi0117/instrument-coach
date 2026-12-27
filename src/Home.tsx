@@ -1,8 +1,9 @@
 import { Clipboard } from '@capacitor/clipboard'
 import { Block, BlockTitle, Button, Dialog, DialogButton, Glass, List, ListInput, ListItem, Navbar, NavbarBackLink, Page, Progressbar, Segmented, SegmentedButton, Toggle } from 'konsta/react'
-import { Camera, ClipboardPaste, FileUp, Image, Plus, Trash2 } from 'lucide-react'
+import { Camera, ClipboardPaste, FileUp, Image, Play, Plus, Square, Trash2 } from 'lucide-react'
 import wasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { playSong, type Tape } from './audio'
 import { BAND, type Instrument, type Kind } from './instruments'
 import type { Found } from './photo'
 import type { Answer, Ask } from './photo.worker'
@@ -20,7 +21,7 @@ const best = (logs: Log[], title: string) => {
 function Band({ kind, setKind, className = '' }: { kind: Kind; setKind: (k: Kind) => void; className?: string }) {
   return (
     <Block className={`!my-4 ${className}`}>
-      <Segmented strong>{KINDS.map(k => <SegmentedButton key={k} active={k === kind} onClick={() => setKind(k)} className="!px-0 whitespace-nowrap max-[350px]:!text-xs">{BAND[k].title}</SegmentedButton>)}</Segmented>
+      <Segmented strong rounded>{KINDS.map(k => <SegmentedButton key={k} active={k === kind} onClick={() => setKind(k)} className="!px-0 whitespace-nowrap max-[350px]:!text-xs">{BAND[k].title}</SegmentedButton>)}</Segmented>
     </Block>
   )
 }
@@ -132,6 +133,20 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
   const worker = useRef<Worker>(undefined)
   useEffect(() => () => worker.current?.terminate(), [])
   const song = useMemo(() => (tune ? fromTune(inst, tune, easy) : fromText(inst, text, per, easy)), [inst, tune, text, per, easy])
+  const [tape, setTape] = useState<Tape | null>(null) // 正在试听
+  const [lost, setLost] = useState('')
+  useEffect(() => () => tape?.stop(), [tape])
+  useEffect(() => { // 谱子改了，别接着放旧的
+    setTape(null)
+    setLost('')
+  }, [song])
+  const hear = () => {
+    setLost('')
+    setTape(tape ? null : playSong(inst, song, song.events[0].b, 1, why => {
+      setTape(null)
+      setLost(why ?? '')
+    }))
+  }
   const chords = [...new Set(song.events.map(e => e.name).filter(Boolean))]
   const write = (t: string) => {
     setTune(undefined)
@@ -253,7 +268,7 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
       <div>
       {found.length > 1 && (
         <Block className="!my-4 half:!mt-0">
-          <Segmented strong>{found.map(f => <SegmentedButton key={f.kind} active={kind === f.kind} onClick={() => use(f)}>{f.kind === '和弦' ? '弹和弦' : f.kind === '线谱' ? '按线谱弹' : '按简谱弹'}</SegmentedButton>)}</Segmented>
+          <Segmented strong rounded>{found.map(f => <SegmentedButton key={f.kind} active={kind === f.kind} onClick={() => use(f)}>{f.kind === '和弦' ? '弹和弦' : f.kind === '线谱' ? '按线谱弹' : '按简谱弹'}</SegmentedButton>)}</Segmented>
         </Block>
       )}
       {done < 0 && <List strong inset className="!my-0">
@@ -265,7 +280,9 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
           : done >= 0 ? null
           : ok ? <>
             {found.length > 0 && <p className="pb-2 opacity-65">对照原图看一眼，认错的直接在上面改。</p>}
+            <Button tonal rounded inline className="float-right ms-3 !px-4" onClick={hear}>{tape ? <Square className="me-1.5 size-4 fill-current" /> : <Play className="me-1.5 size-4 fill-current" />}{tape ? '停' : '试听'}</Button>
             <p className="font-semibold">《{song.title}》{chords.length ? chords.join(' ') : `单音旋律，${song.events.length} 个音`}，共 {song.end} 拍</p>
+            {lost && <p className="pt-1 text-red-600 dark:text-red-400">{lost}</p>}
             {song.notes.slice(0, 3).map(n => <p key={n} className="pt-1 opacity-65">{n}</p>)}
           </>
           : text.trim() ? <p className="opacity-65">还没认出内容。和弦要写成 C、Am、G7 这样，放在歌词上面一行，或者写成 [C] 夹在歌词里。</p>
@@ -273,12 +290,12 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
       </div>
       <List strong inset>
         {!tune && (uke || bass) && <ListItem title={<span className="whitespace-nowrap">四线谱是</span>} after={
-          <Segmented strong className="w-52 short:w-48">
+          <Segmented strong rounded className="w-52 short:w-48">
             <SegmentedButton active={uke} onClick={() => write(four(text, 'AECG'))}>尤克里里</SegmentedButton>
             <SegmentedButton active={bass} onClick={() => write(four(text, 'GDAE'))}>贝斯</SegmentedButton>
           </Segmented>} />}
         {!tune && <ListItem title={<span className="whitespace-nowrap">每个和弦弹</span>} after={
-          <Segmented strong className="w-52 short:w-48">
+          <Segmented strong rounded className="w-52 short:w-48">
             {([[4, '4 拍'], [2, '2 拍'], [0, '按字数']] as const).map(([v, t]) => <SegmentedButton key={v} active={per === v} onClick={() => setPer(v)}>{t}</SegmentedButton>)}
           </Segmented>} />}
         <ListItem label title="换好按的调" after={<Toggle checked={easy} onChange={() => setEasy(!easy)} />} />

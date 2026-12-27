@@ -5,16 +5,18 @@ import type { Song } from './sheet'
 // 一次练习：听到你弹的声音后逐根弦给反馈。等我弹：弹对才往下走；跟节奏：谱子自己走，还看早晚。
 export type Tone = 'plain' | 'good' | 'soso' | 'bad'
 export type Note = { text: string; tip: string; tone: Tone }
-export type Result = { score: number; chords: Record<string, [number, number]>; advice: string; drill: [string, string] | null }
+export type Result = { score: number; chords: Record<string, [number, number]>; advice: string; drill: [string, string] | null; part: boolean } // part：没从头弹到尾
 
 export class Session {
   b = 0 // 现在在第几拍
   idx = 0
-  marks: string[] // 每个音的结果："" 未弹 / good / fixed 改对的 / early / late / wrong / miss
-  lamps: string[] // 刚才这一下，每根弦的结论
+  marks: string[] // 每个音的结果："" 未弹 / good / fixed 改对的 / early / late / wrong / miss / skip 跳过的
+  lamps!: string[] // 刚才这一下，每根弦的结论
   note!: Note
   rev = 0 // 变了就要重画
   over = false
+  private start = 0 // 从第几个音开始的
+  private base = 0 // 预备拍数完，是第几拍
   private tries = 0
   private since = 0 // 从上一个音弹对到现在的秒数
   private hush = 0 // 自己放声音时，不听
@@ -25,14 +27,29 @@ export class Session {
   private swaps: Record<string, number> = {}
 
   constructor(readonly song: Song, readonly inst: Instrument, readonly ear: Ear, readonly follow: boolean, public speed: number, readonly tick: () => void = () => {}) {
-    this.b = follow ? -song.meter : song.events[0].b
     this.marks = song.events.map(() => '')
-    this.lamps = inst.none().map(() => '')
-    this.say(inst.how(song.events[0]), follow ? '等圆圈碰到竖线再弹' : '弹对了会自动往下走，不用着急')
+    this.seek(0)
   }
 
+  /** 从第 k 个音开始弹。前面弹过的成绩留着，没弹过的算跳过；回到开头就全部重来 */
+  seek(k: number) {
+    const e = this.song.events[k]
+    if (!k) [this.chords, this.slips, this.swaps] = [{}, {}, {}]
+    this.marks = this.marks.map((m, i) => (i >= k ? '' : m || 'skip'))
+    this.idx = this.start = k
+    this.base = k ? e.b : 0
+    this.b = this.follow ? this.base - this.song.meter : e.b
+    this.tries = this.since = 0
+    this.over = false
+    this.lamps = this.inst.none().map(() => '')
+    this.say(this.inst.how(e), this.follow ? '等圆圈碰到竖线再弹' : '弹对了会自动往下走，不用着急')
+  }
+
+  /** 正在数预备拍 */
+  get ready() { return this.follow && this.b < this.base }
+
   /** 眼前该弹的。跟节奏时，过了的那个要留到下一个来 */
-  get now(): Ev { return this.song.events[Math.min(Math.max(0, this.idx - (this.follow && this.b >= 0 ? 1 : 0)), this.song.events.length - 1)] }
+  get now(): Ev { return this.song.events[Math.min(Math.max(0, this.idx - (this.follow && this.idx > this.start ? 1 : 0)), this.song.events.length - 1)] }
   get next(): Ev | undefined { return this.song.events.slice(this.idx).find(e => String(e.frets) !== String(this.now.frets)) }
 
   private say(text: string, tip = '', tone: Tone = 'plain') {
@@ -135,7 +152,7 @@ export class Session {
     if (follow && !this.over) {
       const was = this.b
       this.b += dt * pace
-      if (Math.floor(this.b) !== Math.floor(was) && this.b < -0.5) this.tick() // 只在预备拍出声，正式开始后不响，免得被麦克风听进去
+      if (Math.floor(this.b - this.base) !== Math.floor(was - this.base) && this.b < this.base - 0.5) this.tick() // 只在预备拍出声，正式开始后不响，免得被麦克风听进去
       while (this.idx < n && song.events[this.idx].b <= this.b) {
         this.idx++
         this.lamps = this.lamps.map(() => '')
@@ -156,13 +173,13 @@ export class Session {
   /** 汇总成绩和最值得练的地方 */
   result(): Result {
     const has = (m: string) => this.marks.filter(x => x === m).length
-    const score = Math.round((100 * (has('good') + 0.6 * (has('fixed') + has('early') + has('late')))) / this.marks.length)
+    const score = Math.round((100 * (has('good') + 0.6 * (has('fixed') + has('early') + has('late')))) / Math.max(1, this.marks.length - has('skip')))
     const most = (o: Record<string, number>) => Object.entries(o).reduce((a, e) => (e[1] > a[1] ? e : a), ['', 0] as [string, number])
     const [slip, times] = most(this.slips)
     const [swap, sec] = most(this.swaps)
     const pair = swap.split(' → ') as [string, string]
     return {
-      score, chords: this.chords,
+      score, chords: this.chords, part: has('skip') > 0,
       advice: times >= 2 ? `${slip} 有 ${times} 次没按好。单独弹它，听清楚了再连起来。`
         : sec > 2.5 ? `${swap} 换得最慢，用了 ${sec.toFixed(1)} 秒。先不出声，只练${this.inst.keyed ? '眼睛和手找到下一个键' : '手指来回放'}。`
         : score >= 90 ? (this.follow ? '很稳，把速度再调快一点试试。' : '很稳。试试「跟节奏」，或者把速度调快一点。')

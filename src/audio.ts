@@ -1,4 +1,5 @@
 import type { Instrument } from './instruments'
+import type { Song } from './sheet'
 import { TOO_OLD, WEB } from './store'
 
 let ctx: AudioContext | undefined
@@ -36,7 +37,11 @@ export async function listen(onData: (x: Float32Array, rate: number) => void): P
 
 const sounds = new Map<string, Promise<AudioBuffer>>()
 const load = (file: string) => {
-  if (!sounds.has(file)) sounds.set(file, fetch(import.meta.env.BASE_URL + file).then(r => r.arrayBuffer()).then(d => audio().decodeAudioData(d)))
+  if (!sounds.has(file)) {
+    const p = fetch(import.meta.env.BASE_URL + file).then(r => r.arrayBuffer()).then(d => audio().decodeAudioData(d))
+    p.catch(() => sounds.delete(file)) // 网断了没下到，下次再试
+    sounds.set(file, p)
+  }
   return sounds.get(file)!
 }
 
@@ -48,15 +53,67 @@ export async function strum(inst: Instrument, frets: number[]) {
     const [file, ratio] = inst.sample(i, frets[i])
     return [await load(file), ratio] as const
   }))
-  all.forEach(([buffer, ratio], k) => {
-    const src = new AudioBufferSourceNode(ctx, { buffer, playbackRate: ratio })
-    const vol = new GainNode(ctx, { gain: 0.5 })
-    const at = ctx.currentTime + 0.02 + k * 0.016
-    vol.gain.setTargetAtTime(0, at + 1.4, 0.15)
-    src.connect(vol).connect(ctx.destination)
-    src.start(at)
-    src.stop(at + 2.2)
+  all.forEach(([buffer, ratio], k) => pluck(buffer, ratio, ctx.currentTime + 0.02 + k * 0.016, ctx.destination))
+}
+
+/** 在 at 这一刻拨响一个音，声音送到 out */
+function pluck(buffer: AudioBuffer, ratio: number, at: number, out: AudioNode) {
+  const src = new AudioBufferSourceNode(audio(), { buffer, playbackRate: ratio })
+  const vol = new GainNode(audio(), { gain: 0.5 })
+  vol.gain.setTargetAtTime(0, at + 1.4, 0.15)
+  src.connect(vol).connect(out)
+  src.start(at)
+  src.stop(at + 2.2)
+  return vol
+}
+
+export type Tape = { at: () => number; stop: () => void }
+
+/** 从第 from 拍一直放到完。at 是放到第几拍了；自己放完或者放不了会叫 done，放不了时带上原因 */
+export function playSong(inst: Instrument, song: Song, from: number, speed: number, done: (why?: string) => void): Tape {
+  const ctx = audio()
+  ctx.resume()
+  const out = new GainNode(ctx)
+  out.connect(new DynamicsCompressorNode(ctx, { threshold: -12, ratio: 8 })).connect(ctx.destination) // 几根弦叠在一起不爆音
+  const pace = (speed * song.bpm) / 60
+  const notes = song.events.filter(e => e.b > from - 0.01).map(e => ({ b: e.b, keys: inst.on(e.frets).map(i => [i, ...inst.sample(i, e.frets[i])] as const) }))
+  const ringing: GainNode[] = []
+  let zero = Infinity // from 这一拍对应的时刻，录音都读好才定
+  let k = 0
+  let timer = 0
+  let dead = false
+  const at = () => (zero === Infinity ? from : Math.max(from, from + (ctx.currentTime - zero) * pace))
+  const stop = () => {
+    dead = true
+    clearInterval(timer)
+    out.gain.setTargetAtTime(0, ctx.currentTime, 0.02)
+    setTimeout(() => out.disconnect(), 200)
+  }
+  Promise.all([...new Set(notes.flatMap(n => n.keys.map(([, file]) => file)))].map(async f => [f, await load(f)] as const)).then(all => {
+    if (dead) return
+    const files = new Map(all)
+    zero = ctx.currentTime + 0.1
+    const fill = () => { // 提前排好后面一秒半，时间由声卡掌握，界面卡一下也不会乱
+      for (; k < notes.length && notes[k].b < at() + 1.5 * pace; k++) {
+        const when = zero + (notes[k].b - from) / pace
+        notes[k].keys.forEach(([i, file, ratio], n) => {
+          ringing[i]?.gain.setTargetAtTime(0, when, 0.02) // 同一根弦再拨，前一声就断了
+          ringing[i] = pluck(files.get(file)!, ratio, when + n * 0.016, out)
+        })
+      }
+      if (at() > notes.at(-1)!.b + 2) {
+        stop()
+        done()
+      }
+    }
+    fill()
+    timer = window.setInterval(fill, 200)
+  }, () => {
+    if (dead) return
+    stop()
+    done(WEB ? '琴声没下载下来，看看网络再试' : '琴声读不出来，重新打开应用再试')
   })
+  return { at, stop }
 }
 
 /** 预备拍「嗒」一声 */

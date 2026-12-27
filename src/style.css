@@ -6,10 +6,11 @@
 }
 
 /* 屏幕怎么分：手机竖着什么都不加；sm 折叠屏和更宽的；lg 平板横着和电脑，有侧边栏。
-   short 是横过来的手机，很矮；tall 是平板和电脑，字和谱子放大；half 是够并排放两栏的 */
+   tight 是矮的手机，竖着横着都算，练习页要省着用；short 只是横过来的；tall 是平板和电脑，字和谱子放大；half 是够并排放两栏的 */
+@custom-variant tight { @media (max-height: 44rem) and (max-width: 47.99rem), (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) { @slot; } } /* 有逗号的不能用简写 */
 @custom-variant short (@media (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape));
 @custom-variant tall (@media (min-width: 48rem) and (min-height: 40rem));
-@custom-variant half (@media (min-width: 48rem), (max-height: 33.99rem) and (min-width: 35rem) and (orientation: landscape));
+@custom-variant half { @media (min-width: 48rem), (max-height: 33.99rem) and (min-width: 35rem) and (orientation: landscape) { @slot; } } /* 有逗号的不能用简写 */
 
 html, body, #root { height: 100%; }
 body {
@@ -31,12 +32,12 @@ input, textarea { user-select: text; }
 }
 
 /* 练习页。竖着：从上往下排。横着：谱子横跨整屏，下面左边是指法，右边是提示和按钮。横过来的手机太矮，谱子也放到右边 */
-.play { display: grid; grid: 'lane' auto 'head' auto 'fret' minmax(0, 1fr) 'note' auto 'foot' auto / minmax(0, 1fr); }
+.play { display: grid; grid: 'lane' auto 'bar' auto 'head' auto 'fret' minmax(0, 1fr) 'note' auto 'foot' auto / minmax(0, 1fr); }
 @media (min-width: 40rem) and (orientation: landscape) {
-  .play { grid: 'lane lane' auto 'fret head' 1fr 'fret note' auto 'fret foot' 1fr / minmax(0, 3fr) minmax(0, 2fr); }
+  .play { grid: 'lane lane' auto 'bar bar' auto 'fret head' 1fr 'fret note' auto 'fret foot' 1fr / minmax(0, 3fr) minmax(0, 2fr); }
 }
 @media (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) {
-  .play { grid: 'fret lane' auto 'fret head' auto 'fret note' minmax(0, 1fr) 'fret foot' auto / minmax(0, 2fr) minmax(0, 3fr); }
+  .play { grid: 'fret lane' auto 'fret head' auto 'fret note' minmax(0, 1fr) 'bar foot' auto / minmax(0, 2fr) minmax(0, 3fr); }
 }
 img { -webkit-user-drag: none; }
 

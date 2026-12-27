@@ -93,3 +93,42 @@ test('导入的谱能弹对', () => {
       expect(s.marks.filter(m => m === 'good').length, `${kind} ${text}`).toBe(song.events.length)
     }
 })
+
+test('从中间开始弹', () => {
+  const song = lesson(BAND.ukulele, 2)
+  const n = song.events.length
+  const { s, wait, hit } = play('ukulele', song)
+  const go = (from: number, to = n) => song.events.slice(from, to).forEach(e => {
+    hit(e.frets)
+    wait(0.7)
+  })
+  s.seek(n - 3)
+  expect([s.idx, s.b, s.now]).toEqual([n - 3, song.events[n - 3].b, song.events[n - 3]])
+  go(n - 3)
+  expect([s.over, s.result().score, s.result().part]).toEqual([true, 100, true]) // 只算弹了的，但标明不完整
+
+  s.seek(0)
+  expect([s.over, s.marks.join(''), s.result().chords]).toEqual([false, '', {}])
+  go(0, 4)
+  s.seek(2) // 往回退两下重弹，前面的成绩还在
+  expect(s.marks.slice(0, 5)).toEqual(['good', 'good', '', '', ''])
+  go(2)
+  expect([s.over, s.result().score, s.result().part]).toEqual([true, 100, false])
+})
+
+test('跟节奏从中间开始，先数一小节', () => {
+  const song = lesson(BAND.ukulele, 2)
+  const beat = 60 / song.bpm
+  const { s, wait, hit } = play('ukulele', song, true)
+  s.seek(5)
+  expect([s.ready, s.b, s.now]).toEqual([true, song.events[5].b - song.meter, song.events[5]])
+  wait(song.meter * beat)
+  expect(s.ready).toBe(false)
+  for (const e of song.events.slice(5)) {
+    hit(e.frets)
+    wait(beat)
+  }
+  wait(2)
+  expect(s.marks.slice(0, 5)).toEqual(Array(5).fill('skip'))
+  expect(s.marks.slice(5).every(m => m === 'good')).toBe(true)
+})
