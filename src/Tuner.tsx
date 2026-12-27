@@ -59,26 +59,30 @@ export function Tuner({ inst }: { inst: Instrument }) {
     <>
       {title}
       <p className="px-5 pt-1 opacity-65">{oops || (inst.sustain ? '还在响的键先用手捂住' : '拨一根弦，让它响着')}</p>
-      <Glass highlight={false} className="mx-4 mt-6 rounded-4xl px-5 pt-8 pb-7 text-center">
-        <p className="text-6xl font-bold">{heard ? inst.tones[heard.i] : '–'}</p>
+      <div className="md:max-lg:mx-auto md:max-lg:max-w-3xl lg:grid lg:grid-cols-2 lg:items-center short:grid short:grid-cols-2 short:items-start">
+      <Glass highlight={false} className="mx-4 mt-6 rounded-4xl px-5 pt-8 pb-7 text-center short:mt-3 short:py-3 tall:py-14">
+        <p className="text-6xl font-bold short:text-4xl tall:text-8xl">{heard ? inst.tones[heard.i] : '–'}</p>
         <p className="h-6 pt-1 opacity-65">{heard && inst.names[heard.i] + (heard.fret ? `，按着第 ${heard.fret} 格` : '')}</p>
-        <div className="relative my-6 h-10" aria-hidden>
+        <div className="relative my-6 h-10 short:my-2" aria-hidden>
           <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-current/12" />
           <div className="absolute inset-y-0 left-1/2 w-[17%] -translate-x-1/2 rounded-full bg-green-600/25" />
           <div className="absolute top-1/2 size-8 -translate-1/2 rounded-full shadow-md transition-all duration-150" style={{ left: `${50 + Math.max(-60, Math.min(60, heard?.off ?? 0)) * 0.76}%`, background: !heard ? '#8e8e93' : ok ? '#2fae55' : '#f08c00' }} />
         </div>
         <p className="text-xl font-semibold" aria-live="polite">{say}</p>
       </Glass>
-      <p className="px-5 pt-8 pb-3 opacity-65">点一下听标准音，并且只调这一{inst.keyed ? '个键' : '根弦'}：</p>
-      <div className="grid gap-2.5 px-4" style={{ gridTemplateColumns: `repeat(${Math.min(6, inst.open.length)}, 1fr)` }}>
+      <div>
+      <p className="px-5 pt-8 pb-3 opacity-65 short:pt-3">点一下听标准音，并且只调这一{inst.keyed ? '个键' : '根弦'}：</p>
+      <div className="grid gap-2.5 px-4 tall:gap-4" style={{ gridTemplateColumns: `repeat(${Math.min(6, inst.open.length)}, 1fr)` }}>
         {inst.tones.map((t, i) => (
-          <Button key={i} tonal={aim !== i} rounded large className="!px-0" aria-label={`${inst.names[i]} ${t}`} onClick={() => {
+          <Button key={i} tonal={aim !== i} rounded large className="!px-0 tall:!h-16 tall:!text-2xl" aria-label={`${inst.names[i]} ${t}`} onClick={() => {
             setAim(aim === i ? -1 : i)
             setHeard(null)
             hush.current = performance.now() + 2400
             strum(inst, inst.none().map((_, k) => (k === i ? 0 : -1)))
           }}>{t}</Button>
         ))}
+      </div>
+      </div>
       </div>
     </>
   )

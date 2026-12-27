@@ -109,36 +109,42 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
   const hands = [...new Set(song.events.flatMap(x => x.fingers))].filter(Boolean).sort()
   return (
     <Page colors={{ bgIos: 'bg-transparent' }} className="flex flex-col overflow-hidden pb-safe-3">
-      <Navbar title={<span className="block max-w-[min(58vw,19rem)] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
+      <Navbar className="short:!pt-1" title={<span className="block max-w-[58vw] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
         right={<button aria-label="重来" onClick={restart} className="grid size-11 place-items-center"><RotateCcw className="size-5" /></button>} />
+      <div className="play mx-auto min-h-0 w-full max-w-[100rem] flex-1 pr-safe pl-safe">
       <Lane inner={lane} song={song} inst={inst} marks={s.marks.join()} idx={follow ? -1 : s.idx} count={follow && s.b < 0} />
-      <div className="flex items-baseline justify-between px-5 pt-3">
-        <p className="text-4xl font-bold">{inst.label(e)}</p>
+      <div className="flex items-baseline justify-between self-end px-5 pt-3 [grid-area:head] short:pt-0 tall:px-6 tall:pb-3">
+        <p className="text-4xl font-bold short:text-2xl tall:text-5xl">{inst.label(e)}</p>
         <p className="opacity-60">{next ? `接下来 ${inst.label(next)}` : rest > 1 ? `还有 ${rest} 下` : '最后一下'}</p>
       </div>
+      <div className="flex min-h-0 flex-col [grid-area:fret] tall:py-4">
       <div className="min-h-0 flex-1 px-5 py-2"><Diagram inst={inst} e={e} song={song} lamps={s.lamps} /></div>
-      {hands.length > 1 && <p className="flex justify-center gap-4 pb-2 text-[13px]">{hands.map(f => (
+      {hands.length > 1 && <p className="flex justify-center gap-4 pb-2 text-[13px] short:hidden tall:text-[15px]">{hands.map(f => (
         <span key={f} className="flex items-center gap-1.5"><i className="grid size-4.5 place-items-center rounded-full text-[11px] font-bold text-white not-italic" style={{ background: HUE[f] }}>{f}</i>{inst.fingers[f]}</span>
       ))}</p>}
-      <Glass highlight={false} className="mx-4 min-h-24 rounded-3xl px-5 py-3">
+      </div>
+      <Glass highlight={false} className="mx-4 min-h-24 rounded-3xl px-5 py-3 [grid-area:note] short:!touch-pan-y short:min-h-0 short:overflow-y-auto short:py-1.5 tall:min-h-32 tall:py-5">
         <div aria-live="polite">
-          <p className={`text-lg leading-snug font-semibold ${TONE[note.tone]}`}>{note.text}</p>
-          {note.tip && <p className="pt-0.5 text-[15px] leading-snug opacity-75">{note.tip}</p>}
+          <p className={`text-lg leading-snug font-semibold short:text-base tall:text-2xl ${TONE[note.tone]}`}>{note.text}</p>
+          {note.tip && <p className="pt-0.5 text-[15px] leading-snug opacity-75 short:pt-0 short:text-[13px] tall:pt-1.5 tall:text-lg">{note.tip}</p>}
         </div>
       </Glass>
-      <div className="flex items-center gap-2 px-6 pt-3 text-[13px] opacity-70">
+      <div className="[grid-area:foot] short:flex short:items-center short:pt-2">
+      <div className="flex items-center gap-2 px-6 pt-3 text-[13px] opacity-70 short:w-22 short:py-0 short:ps-5 short:pe-0">
         <Mic className="size-4 shrink-0" />
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-current/15"><div ref={bar} className="size-full origin-left rounded-full bg-green-600" style={{ transform: 'scaleX(0)' }} /></div>
       </div>
-      <div className="flex items-center gap-3 px-4 pt-3">
+      <div className="flex items-center gap-3 px-4 pt-3 short:flex-1 short:pt-0">
         <Segmented strong rounded className="flex-1">
-          <SegmentedButton active={!follow} onClick={() => setFollow(false)}>等我弹对</SegmentedButton>
-          <SegmentedButton active={follow} onClick={() => setFollow(true)}>跟节奏</SegmentedButton>
+          <SegmentedButton active={!follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(false)}>等我弹对</SegmentedButton>
+          <SegmentedButton active={follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(true)}>跟节奏</SegmentedButton>
         </Segmented>
         {follow ? <Stepper rounded value={`${speed}%` as never} onMinus={() => setSpeed(Math.max(40, speed - 10))} onPlus={() => setSpeed(Math.min(150, speed + 10))} />
           : <Button tonal rounded inline onClick={hear}><Volume2 className="me-1.5 size-5" />听一下</Button>}
       </div>
-      <Sheet opened={!!result} className="w-full pb-safe-4" onBackdropClick={restart}>
+      </div>
+      </div>
+      <Sheet opened={!!result} className="mx-auto w-full max-w-lg pb-safe-4 short:max-w-3xl" onBackdropClick={restart}>
         {result && <Score r={result} title={song.title} onAgain={restart} onBack={onBack} onDrill={onDrill} />}
       </Sheet>
     </Page>
@@ -148,7 +154,8 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
 function Score({ r, title, onAgain, onBack, onDrill }: { r: Result; title: string; onAgain: () => void; onBack: () => void; onDrill: (d: [string, string]) => void }) {
   const rows = Object.entries(r.chords).sort(([, a], [, b]) => a[0] / a[1] - b[0] / b[1]).slice(0, 5)
   return (
-    <div className="px-6 pt-6">
+    <div className="max-h-[92dvh] overflow-y-auto px-6 pt-6 short:grid short:grid-cols-2 short:gap-8 short:pt-4">
+      <div>
       <p className="opacity-65">{title}</p>
       <p className="text-7xl font-bold">{r.score}<span className="ms-1 text-2xl">分</span></p>
       <div className="space-y-2.5 py-4">
@@ -160,11 +167,14 @@ function Score({ r, title, onAgain, onBack, onDrill }: { r: Result; title: strin
           </div>
         ))}
       </div>
+      </div>
+      <div>
       <p className="pb-5 leading-relaxed">{r.advice}</p>
       <Button large rounded onClick={onAgain}>再来一遍</Button>
       <div className="flex gap-3 pt-3">
         {r.drill && <Button large rounded tonal onClick={() => onDrill(r.drill!)}>只练 {r.drill.join(' ⇄ ')}</Button>}
         <Button large rounded tonal onClick={onBack}>选别的</Button>
+      </div>
       </div>
     </div>
   )
@@ -184,7 +194,7 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
   const y = (k: number) => 112 - (k - low) * gap
   const r = inst.keyed ? 12 : gap / 2 // 弦上的圆点刚好不碰，同时按的上下对齐
   return (
-    <div className="relative mx-4 mt-2 h-40 overflow-hidden rounded-3xl bg-white/55 dark:bg-white/8">
+    <div className="relative mx-4 mt-2 h-40 overflow-hidden [grid-area:lane] short:[zoom:0.7] tall:[zoom:1.35] rounded-3xl bg-white/55 dark:bg-white/8">
       <svg className="absolute inset-0 size-full" aria-hidden>
         {tab && !inst.keyed && order.map(k => <line key={k} x1={0} x2="100%" y1={y(k)} y2={y(k)} stroke="currentColor" opacity={0.2} />)}
         <line x1={HIT} x2={HIT} y1={tab ? 24 : 44} y2={128} stroke={HUE[0]} strokeWidth={3} strokeLinecap="round" opacity={0.6} />
@@ -222,7 +232,7 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
           {song.words.map((w, i) => <text key={i} x={w.b * px} y={148} textAnchor="middle" fontSize={17} fill="currentColor">{w.text}</text>)}
         </g>
       </svg>
-      {count && <p className="absolute inset-x-0 top-1/3 ps-16 text-center text-xl font-semibold opacity-60">预备…</p>}
+      {count && <p className="absolute top-1/3 -translate-x-1/2 text-xl font-semibold opacity-60" style={{ left: HIT + px * 1.6 }}>预备…</p>}
     </div>
   )
 })
