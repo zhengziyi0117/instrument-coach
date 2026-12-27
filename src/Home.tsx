@@ -7,7 +7,7 @@ import { BAND, type Instrument, type Kind } from './instruments'
 import type { Found } from './photo'
 import type { Answer, Ask } from './photo.worker'
 import { four, fromText, fromTune, readMidi, type Tune } from './sheet'
-import type { Log, Saved, Src } from './store'
+import { TOO_OLD, WEB, type Log, type Saved, type Src } from './store'
 import { Updater } from './Updater'
 
 const KINDS = Object.keys(BAND) as Kind[]
@@ -42,9 +42,9 @@ export function Lessons({ kind, setKind, logs, onPlay }: { kind: Kind; setKind: 
   return (
     <>
       <h1 className="px-5 pt-safe-6 pb-3 text-3xl font-bold">今天练什么</h1>
-      <div ref={row} onScroll={settle} className="no-scrollbar relative flex snap-x snap-mandatory gap-3 overflow-x-auto px-[9vw] pb-3">
+      <div ref={row} onScroll={settle} className="no-scrollbar relative flex snap-x snap-mandatory gap-3 overflow-x-auto px-[9%] pb-3">
         {KINDS.map(k => (
-          <button key={k} onClick={() => show(k, 'smooth')} aria-pressed={k === kind} className={`relative aspect-[72/46] w-[82vw] max-w-md shrink-0 snap-center overflow-hidden rounded-4xl shadow-lg transition duration-300 ${k === kind ? '' : 'scale-95 opacity-60'}`}>
+          <button key={k} onClick={() => show(k, 'smooth')} aria-pressed={k === kind} className={`relative aspect-[72/46] w-[82%] max-w-md shrink-0 snap-center overflow-hidden rounded-4xl shadow-lg transition duration-300 ${k === kind ? '' : 'scale-95 opacity-60'}`}>
             <img src={`img/${k}.webp`} alt="" className="size-full object-cover" />
             <Glass className="absolute bottom-3 left-3 rounded-full px-4 py-1.5 text-left">
               <span className="text-[17px] font-semibold">{BAND[k].title}</span>
@@ -164,18 +164,18 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
       if ('done' in data) return setDone(data.done)
       w.terminate() // 模型占内存，用完就放
       setDone(-1)
-      if ('oops' in data) return setOops(data.oops)
+      if ('oops' in data) return data.oops ? setOops(data.oops) : fail()
       setFound(data.found)
       use(first(data.found, now.current))
     }
-    const fail = () => {
+    const fail = (why = `识别没能启动。${TOO_OLD}再试。`) => {
       setDone(-1)
-      setOops('识别没能启动。更新一下手机的「Android System WebView」再试。')
+      setOops(why)
     }
-    w.onerror = fail
+    w.onerror = () => fail()
     // 安装包里的文件由这边读好再递过去，后台线程自己读，有的手机读不到
-    Promise.all([wasm, 'models/det.onnx', 'models/rec.onnx', 'models/chars.txt'].map(u => fetch(u).then(r => r.arrayBuffer())))
-      .then(parts => w.postMessage({ files, parts } satisfies Ask, parts), fail)
+    Promise.all([wasm, 'models/det.onnx', 'models/rec.onnx', 'models/chars.txt'].map(u => fetch(u).then(r => (r.ok ? r.arrayBuffer() : Promise.reject()))))
+      .then(parts => w.postMessage({ files, parts } satisfies Ask, parts), () => w === worker.current && fail(WEB ? '识字用的文件没下载下来。看看网络，再选一次图片。' : undefined))
   }
   const read = async (f?: File) => {
     if (!f) return
@@ -219,6 +219,7 @@ export function Import({ kind: play, setKind: setPlay, onBack, onSave }: { kind:
             <Glass className="absolute inset-x-5 top-1/2 -translate-y-1/2 rounded-3xl px-5 py-4 text-center" role="status">
               <p className="pb-3 font-semibold">正在看谱</p>
               <Progressbar progress={Math.max(0.03, done)} />
+              {WEB && !done && <p className="pt-3 text-sm opacity-75">第一次要下载识字用的文件，约 20 MB</p>}
             </Glass>
           )}
         </div>

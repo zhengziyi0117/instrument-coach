@@ -48,7 +48,7 @@ export function App() {
   const song = view.page === 'play' ? load(view.src, inst) : null
 
   return (
-    <Konsta theme="ios" safeAreas className="scene">
+    <Konsta theme="ios" safeAreas>
       {view.page === 'play' && song ? (
         <Practice
           key={JSON.stringify(view.src)} song={song} inst={inst} onBack={() => history.back()} onDrill={drill => play({ drill })}

@@ -1,5 +1,5 @@
 name: 打包
-# 代码推到 main 就自动跑：先自检，通过才打包安卓 APK，成品放在 Releases。也可以手动点 Run workflow
+# 代码推到 main 就自动跑：先自检，通过才打包安卓 APK，成品放在 Releases，再把同一份页面发到 GitHub Pages。也可以手动点 Run workflow
 on:
   push:
     branches: [main]
@@ -52,3 +52,21 @@ jobs:
         run: |
           git log -1 --format=%B | sed '/^Co-Authored-By:/d' > notes # 应用里提示更新时会显示
           gh release create "v$VERSION" "instrument-coach-$VERSION.apk" --target "$GITHUB_SHA" --title "乐器陪练 $VERSION" --notes-file notes
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  web:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.web.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: web

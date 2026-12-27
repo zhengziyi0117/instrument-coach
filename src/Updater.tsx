@@ -1,7 +1,7 @@
 import { App } from '@capacitor/app'
 import { Dialog, DialogButton, Progressbar } from 'konsta/react'
 import { useEffect, useState } from 'react'
-import { useSaved } from './store'
+import { useSaved, WEB } from './store'
 import { check, install, type Update } from './update'
 
 let asked = false // 每次打开应用只自动查一次
@@ -30,7 +30,7 @@ export function Updater() {
       setNow(i.version)
       if (!asked) look(true)
       asked = true
-    }, () => {}) // 电脑浏览器里没有版本号，整行不显示
+    }, () => {}) // 网页版没有版本号，打开就是最新的
   }, [])
 
   const go = () => {
@@ -43,6 +43,7 @@ export function Updater() {
     setOpen(false)
     setOops(false)
   }
+  if (WEB) return <p className="px-8 pt-2 text-center text-sm"><span className="opacity-70">安卓手机可以</span><a className="inline-block px-1 py-3 font-semibold text-primary" href="https://github.com/zhengziyi0117/instrument-coach/releases/latest" target="_blank">装成应用</a><span className="opacity-70">，没有网也能练</span></p>
   if (!now) return null
   return (
     <>

@@ -109,7 +109,7 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
   const hands = [...new Set(song.events.flatMap(x => x.fingers))].filter(Boolean).sort()
   return (
     <Page colors={{ bgIos: 'bg-transparent' }} className="flex flex-col overflow-hidden pb-safe-3">
-      <Navbar title={<span className="block max-w-[58vw] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
+      <Navbar title={<span className="block max-w-[min(58vw,19rem)] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
         right={<button aria-label="重来" onClick={restart} className="grid size-11 place-items-center"><RotateCcw className="size-5" /></button>} />
       <Lane inner={lane} song={song} inst={inst} marks={s.marks.join()} idx={follow ? -1 : s.idx} count={follow && s.b < 0} />
       <div className="flex items-baseline justify-between px-5 pt-3">

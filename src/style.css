@@ -6,6 +6,7 @@
 }
 
 html, body, #root { height: 100%; }
+#root { max-width: 34rem; margin: auto; contain: layout; } /* 电脑和平板上收成手机那么宽的一栏；contain 让底部的栏也跟着这一栏 */
 body {
   /* 别像网页：不能双指放大、长按选字、拖图片 */
   touch-action: pan-x pan-y;
@@ -19,14 +20,14 @@ input, textarea { user-select: text; }
 img { -webkit-user-drag: none; }
 
 /* 玻璃后面要有颜色才看得出是玻璃：几团很淡的光 */
-.scene {
+body {
   background:
     radial-gradient(60vmax 45vmax at 0% 0%, #bfe3da 0%, transparent 70%),
     radial-gradient(55vmax 45vmax at 105% 35%, #ffe2c2 0%, transparent 70%),
     radial-gradient(60vmax 50vmax at 20% 105%, #cfe0f7 0%, transparent 70%), #f3f6f5;
 }
 .dark { --color-primary: #1f9e92; } /* 原来的绿在黑底上太暗 */
-.dark .scene {
+.dark body {
   color: #fff;
   background:
     radial-gradient(60vmax 45vmax at 0% 0%, #0f4a43 0%, transparent 70%),

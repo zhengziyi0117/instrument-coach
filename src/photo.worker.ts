@@ -5,7 +5,7 @@ import { Reader, readSheet, type Found } from './photo'
 ort.env.wasm.numThreads = 1
 
 export type Ask = { files: File[]; parts: ArrayBuffer[] } // parts：运行库、找字模型、认字模型、字表
-export type Answer = { done: number } | { found: Found[] } | { oops: string }
+export type Answer = { done: number } | { found: Found[] } | { oops: string } // oops 是空的：没能启动
 const say = (a: Answer) => postMessage(a)
 
 async function pixels(f: File) {
@@ -45,6 +45,6 @@ onmessage = async ({ data: { files, parts } }: MessageEvent<Ask>) => {
     }) })
   } catch (e) {
     console.error(e)
-    say({ oops: '识别没能启动。更新一下手机的「Android System WebView」再试。' })
+    say({ oops: '' })
   }
 }
