@@ -3,15 +3,21 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#eef3f1" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b1211" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eef3f1" />
     <link rel="icon" href="./icon.svg" />
     <title>乐器陪练</title>
     <meta name="description" content="听你弹琴，告诉你哪根弦不对。尤克里里、吉他、贝斯、拇指琴、钢琴，拍张谱子就能练。" />
     <script>
-      // 深浅色跟着手机走。组件库认 dark 这个 class
+      // 深浅色：设置里没选过就跟着手机走。组件库认 dark 这个 class
       const night = matchMedia('(prefers-color-scheme: dark)')
-      const paint = () => document.documentElement.classList.toggle('dark', night.matches)
+      function paint() {
+        let look
+        try { look = JSON.parse(localStorage.getItem('look')) } catch {}
+        const dark = look === 'dark' || (look !== 'light' && night.matches)
+        document.documentElement.classList.toggle('dark', dark)
+        document.querySelector('meta[name=theme-color]').content = dark ? '#0b1211' : '#eef3f1'
+        dispatchEvent(new CustomEvent('paint', { detail: dark }))
+      }
       night.addEventListener('change', paint)
       paint()
     </script>

@@ -1,4 +1,5 @@
 import { assign, digits, mod, range, same, spell } from './chords'
+import { t } from './i18n'
 
 // 「位」：一根弦，或者拇指琴、钢琴的一个键，编号 0、1、2…，弦从最粗的那根数起，键从左到右。
 // frets：每位一个数，-1 不弹，0 弹空弦（键就是按下它），n 按第 n 格。整个程序都用它表示「弹什么」。
@@ -6,6 +7,7 @@ export type Shape = { frets: number[]; fingers: number[] }
 export type Ev = Shape & { b: number; name: string }
 export type Lesson = { title: string; about: string; bpm: number; meter: number; text: string; melody?: boolean }
 export type Mark = { state: string; fret: number }
+const list = (a: string[], by = '和 ') => a.map(s => t(s)).join(t(by))
 
 // 几首公共的歌，记法见 sheet.ts 的 lesson()
 const COUNT = '_=一 _=二 _=三 _=四 '
@@ -20,7 +22,7 @@ export class Instrument {
   about = ''
   keyed = false // true 一键一音（拇指琴、钢琴）；false 按品的弦乐器
   tunable = true
-  tuneWords = ['低了 %s，拧紧一点', '高了 %s，拧松一点']
+  tuneWords = ['低了 {0}，拧紧一点', '高了 {0}，拧松一点']
   open: number[] = [] // 每位的 MIDI 音高，弦乐器填空弦
   names: string[] = [] // 每位怎么叫：「4 弦」
   tones: string[] = [] // 每位的音名：「G」「1'」
@@ -50,8 +52,8 @@ export class Instrument {
   }
 
   lookUp(name: string): Shape | null {
-    const t = this.table[name]
-    if (t) return { frets: digits(t[0]), fingers: digits(t[1]) }
+    const own = this.table[name]
+    if (own) return { frets: digits(own[0]), fingers: digits(own[1]) }
     const sp = spell(name)
     if (!sp) return null
     const twin = this.chords().find(c => same(spell(c), sp)) // C# = Db 这类同音异名，直接用表里的
@@ -105,18 +107,18 @@ export class Instrument {
   label(e: Ev): string {
     if (e.name) return e.name
     const on = this.on(e.frets)
-    if (this.keyed || on.length > 1) return on.map(i => this.names[i]).join('和 ')
-    return this.names[on[0]] + (e.frets[on[0]] ? ` ${e.frets[on[0]]} 格` : ' 空弦')
+    if (this.keyed || on.length > 1) return list(on.map(i => this.names[i]))
+    return e.frets[on[0]] ? t('{0} {1} 格', this.names[on[0]], e.frets[on[0]]) : t('{0} 空弦', this.names[on[0]])
   }
 
   /** 手怎么放 */
   how(e: Ev): string {
     const on = this.on(e.frets)
     const { names, fingers } = this
-    if (this.keyed) return (on.length > 1 ? '同时按 ' : '按 ') + on.map(i => names[i] + (e.fingers[i] ? `（${fingers[e.fingers[i]]}）` : '')).join('，')
+    if (this.keyed) return t(on.length > 1 ? '同时按 {0}' : '按 {0}', list(on.map(i => (e.fingers[i] ? t('{0}（{1}）', names[i], fingers[e.fingers[i]]) : names[i])), '，'))
     if (on.length === 1) {
       const i = on[0]
-      return `只拨 ${names[i]}，` + (e.frets[i] ? `${fingers[e.fingers[i]]}按第 ${e.frets[i]} 格` : '不用按')
+      return e.frets[i] ? t('只拨 {0}，{1}按第 {2} 格', names[i], fingers[e.fingers[i]], e.frets[i]) : t('只拨 {0}，不用按', names[i])
     }
     const said: string[] = []
     const done: number[] = []
@@ -126,39 +128,39 @@ export class Instrument {
       const all = on.filter(k => e.fingers[k] === g && e.frets[k] === e.frets[i])
       if (all.length > 1) {
         done.push(g)
-        said.push(`${fingers[g]}横着压住 ${names[i]}到 ${names[all[0]]}的第 ${e.frets[i]} 格`)
-      } else said.push(`${fingers[g]}按 ${names[i]}第 ${e.frets[i]} 格`)
+        said.push(t('{0}横着压住 {1}到 {2}的第 {3} 格', fingers[g], names[i], names[all[0]], e.frets[i]))
+      } else said.push(t('{0}按 {1}第 {2} 格', fingers[g], names[i], e.frets[i]))
     }
-    let from = on[0] === 0 ? '往下扫' : `从 ${names[on[0]]}往下扫`
+    let from = on[0] === 0 ? t('往下扫') : t('从 {0}往下扫', names[on[0]])
     const mute = range(on[0], this.open.length).filter(i => e.frets[i] < 0).map(i => names[i])
-    if (!e.name) from = '只拨 ' + on.map(i => names[i]).join('和 ') // 线谱里零散的几根
-    else if (mute.length) from += `，别让 ${mute.join('和 ')}响`
-    return (said.length ? said.join('，') : '什么都不按') + '，' + from
+    if (!e.name) from = t('只拨 {0}', list(on.map(i => names[i]))) // 线谱里零散的几根
+    else if (mute.length) from = t('{0}，别让 {1}响', from, list(mute))
+    return list([...(said.length ? said : ['什么都不按']), from], '，')
   }
 
   /** 弹错了怎么说：[哪里不对, 怎么改]；说不出具体的返回 null */
   slip(e: Ev, i: number, s: Mark): [string, string] | null {
     const n = this.names[i]
-    if (this.keyed && s.state === 'weak') return [`${n} 没响`, '几个键要一起响，漏了的那个再用点力']
+    if (this.keyed && s.state === 'weak') return [t('{0} 没响', n), t('几个键要一起响，漏了的那个再用点力')]
     if (s.state !== 'open' && s.state !== 'wrong') return null
-    if (this.keyed) return [`${n} 按成 ${this.where(this.open[i] + s.fret)} 了`, '先看准图上标的键，再下手']
+    if (this.keyed) return [t('{0} 按成 {1} 了', n, this.where(this.open[i] + s.fret)), t('先看准图上标的键，再下手')]
     const f = this.fingers[e.fingers[i]]
     if (s.state === 'open') {
       const barre = e.fingers.filter(x => x === e.fingers[i]).length > 1 // 横按靠压，不是靠指尖
       return barre
-        ? [`${n}没压实，响的是空弦`, `${f}放平，整根贴紧第 ${e.frets[i]} 格，靠近琴身那边的品丝`]
-        : [`${n}没按实，响的是空弦`, `${f}立起来，用指尖压紧第 ${e.frets[i]} 格，靠近琴身那边的品丝`]
+        ? [t('{0}没压实，响的是空弦', n), t('{0}放平，整根贴紧第 {1} 格，靠近琴身那边的品丝', f, e.frets[i])]
+        : [t('{0}没按实，响的是空弦', n), t('{0}立起来，用指尖压紧第 {1} 格，靠近琴身那边的品丝', f, e.frets[i])]
     }
-    if (e.frets[i] === 0) return [`${n}应该空着，现在按到了第 ${s.fret} 格`, '']
-    return [`${n}按到第 ${s.fret} 格了，应该是第 ${e.frets[i]} 格`, `看图上的圆点，往${s.fret > e.frets[i] ? '琴头' : '琴身'}那边挪一格`]
+    if (e.frets[i] === 0) return [t('{0}应该空着，现在按到了第 {1} 格', n, s.fret), '']
+    return [t('{0}按到第 {1} 格了，应该是第 {2} 格', n, s.fret, e.frets[i]), t(s.fret > e.frets[i] ? '看图上的圆点，往琴头那边挪一格' : '看图上的圆点，往琴身那边挪一格')]
   }
 
   /** 音高 → 最靠近琴头的弹法 */
   where(p: number): string {
-    if (this.keyed) return this.names[this.open.indexOf(p)] ?? '别的音'
+    if (this.keyed) return t(this.names[this.open.indexOf(p)] ?? '别的音')
     let best = -1
     this.open.forEach((o, i) => { if (p >= o && (best < 0 || o > this.open[best])) best = i })
-    return best < 0 ? `比${this.names[0]}空弦还低的音` : this.names[best] + (p === this.open[best] ? '空弦' : `第 ${p - this.open[best]} 格`)
+    return best < 0 ? t('比{0}空弦还低的音', this.names[0]) : p === this.open[best] ? t('{0}空弦', this.names[best]) : t('{0}第 {1} 格', this.names[best], p - this.open[best])
   }
 
   // ---------- 录音 ----------
@@ -314,8 +316,8 @@ class Bass extends Instrument {
   }
 
   how(e: Ev): string {
-    if (this.isSingle(e.frets)) return (e.name ? '弹根音，' : '') + super.how(e)
-    return '一起拨 ' + this.on(e.frets).map(i => this.names[i] + (e.frets[i] ? `第 ${e.frets[i]} 格` : '空弦')).join(' 和 ')
+    if (this.isSingle(e.frets)) return e.name ? t('弹根音，{0}', super.how(e)) : super.how(e)
+    return t('一起拨 {0}', list(this.on(e.frets).map(i => (e.frets[i] ? t('{0}第 {1} 格', this.names[i], e.frets[i]) : t('{0}空弦', this.names[i]))), ' 和 '))
   }
 }
 
@@ -331,10 +333,10 @@ class Kalimba extends Instrument {
   about = '17 个键，两个拇指就能弹'
   dir = 'kalimba'
   keyed = true
-  tuneWords = ['低了 %s，把琴键往里推短一点', '高了 %s，把琴键往外拨长一点']
+  tuneWords = ['低了 {0}，把琴键往里推短一点', '高了 {0}，把琴键往外拨长一点']
   open = [86, 83, 79, 76, 72, 69, 65, 62, 60, 64, 67, 71, 74, 77, 81, 84, 88]
   tones = ["2''", "7'", "5'", "3'", "1'", '6', '4', '2', '1', '3', '5', '7', "2'", "4'", "6'", "1''", "3''"]
-  names = this.tones.map((t, i) => (i === 8 ? '中间' : i < 8 ? '左边' : '右边') + `「${t}」`)
+  names = this.tones.map((k, i) => (i === 8 ? '中间' : i < 8 ? '左边' : '右边') + `「${k}」`)
   fingers = ['', '左手拇指', '右手拇指']
   home = [60, 88]
   sustain = true
@@ -368,14 +370,14 @@ class Kalimba extends Instrument {
   finger(i: number) { return i === 8 ? 0 : i < 8 ? 1 : 2 }
 
   how(e: Ev): string {
-    if (this.isSingle(e.frets)) return super.how(e) + (e.frets[8] >= 0 ? '，哪只手都行' : '')
+    if (this.isSingle(e.frets)) return e.frets[8] >= 0 ? t('{0}，哪只手都行', super.how(e)) : super.how(e)
     const said: string[] = []
-    for (const t of [1, 2]) {
-      const on = this.on(e.frets).filter(i => e.fingers[i] === t)
-      if (t === 1) on.reverse() // 两只手都从中间往外扫
-      if (on.length) said.push(this.fingers[t] + (on.length === 1 ? '弹 ' : '一下扫过 ') + on.map(i => this.tones[i]).join('、'))
+    for (const hand of [1, 2]) {
+      const on = this.on(e.frets).filter(i => e.fingers[i] === hand)
+      if (hand === 1) on.reverse() // 两只手都从中间往外扫
+      if (on.length) said.push(t(on.length === 1 ? '{0}弹 {1}' : '{0}一下扫过 {1}', this.fingers[hand], on.map(i => this.tones[i]).join(t('、'))))
     }
-    return said.join('，同时')
+    return said.join(t('，同时'))
   }
 }
 

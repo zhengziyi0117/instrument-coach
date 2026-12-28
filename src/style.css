@@ -56,3 +56,6 @@ body {
     radial-gradient(55vmax 45vmax at 105% 35%, #4a2f16 0%, transparent 70%),
     radial-gradient(60vmax 50vmax at 20% 105%, #17304f 0%, transparent 70%), #0b1211;
 }
+
+html { color-scheme: light; }
+html.dark { color-scheme: dark; } /* 滚动条、光标也跟着变 */

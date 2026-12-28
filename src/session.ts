@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import type { Ear, Hit, Verdict } from './ear'
 import type { Ev, Instrument } from './instruments'
 import type { Song } from './sheet'
@@ -42,7 +43,7 @@ export class Session {
     this.tries = this.since = 0
     this.over = false
     this.lamps = this.inst.none().map(() => '')
-    this.say(this.inst.how(e), this.follow ? '等圆圈碰到竖线再弹' : '弹对了会自动往下走，不用着急')
+    this.say(this.inst.how(e), t(this.follow ? '等圆圈碰到竖线再弹' : '弹对了会自动往下走，不用着急'))
   }
 
   /** 正在数预备拍 */
@@ -82,7 +83,7 @@ export class Session {
     this.lamps = j.strings.map(s => s.state)
     j.strings.forEach((s, i) => {
       if (((s.state === 'open' || s.state === 'wrong') && e.frets[i] > 0) || (inst.keyed && (s.state === 'wrong' || s.state === 'weak'))) {
-        const key = e.name ? `${name} 和弦的 ${inst.names[i]}` : name
+        const key = e.name ? t('{0} 和弦的 {1}', name, inst.names[i]) : name
         this.slips[key] = (this.slips[key] ?? 0) + 1
       }
     })
@@ -111,35 +112,36 @@ export class Session {
   private reply(j: Verdict, e: Ev, mark: string) {
     const { inst, song } = this
     if (j.ok) {
-      let [text, tip, tone]: [string, string, Tone] = [['对了', '漂亮', '就是这个声音', '很好'][this.count % 4], '', 'good']
-      if (mark === 'early') [text, tip, tone] = ['弹对了，早了一点', '等圆圈碰到竖线再弹', 'soso']
-      if (mark === 'late') [text, tip, tone] = ['弹对了，晚了一点', '手提前抬起来准备', 'soso']
+      let [text, tip, tone]: [string, string, Tone] = [t(['对了', '漂亮', '就是这个声音', '很好'][this.count % 4]), '', 'good']
+      if (mark === 'early') [text, tip, tone] = [t('弹对了，早了一点'), t('等圆圈碰到竖线再弹'), 'soso']
+      if (mark === 'late') [text, tip, tone] = [t('弹对了，晚了一点'), t('手提前抬起来准备'), 'soso']
       j.strings.forEach((s, i) => {
-        if (s.state === 'weak') tip = `${inst.names[i]}有点闷，看看是不是被旁边的手指碰到了`
-        if (s.state === 'more') tip = `${inst.names[i]}不用弹，扫弦时让过它`
+        if (s.state === 'weak') tip = t('{0}有点闷，看看是不是被旁边的手指碰到了', inst.names[i])
+        if (s.state === 'more') tip = t('{0}不用弹，扫弦时让过它', inst.names[i])
       })
-      if (j.also >= 0) tip = `不过 ${inst.names[j.also]} 也响了，这里只弹一个键`
+      if (j.also >= 0) tip = t('不过 {0} 也响了，这里只弹一个键', inst.names[j.also])
       const next = song.events[this.idx + 1]
       if (!tip && next && !this.follow) {
         const [name, way] = [inst.label(next), inst.how(next)]
-        tip = (String(next.frets) !== String(e.frets) ? '下一个' : '继续弹') + (way.includes(name) ? '：' : ` ${name}：`) + way
+        const same = String(next.frets) === String(e.frets)
+        tip = way.includes(name) ? t(same ? '继续弹：{0}' : '下一个：{0}', way) : t(same ? '继续弹 {0}：{1}' : '下一个 {0}：{1}', name, way)
       }
       return this.say(text, tip, tone)
     }
     let text = ''
     let tip = inst.how(e)
-    if (j.also >= 0) text = `多碰到 ${inst.names[j.also]} 了`
-    else if (j.heard && j.heard !== e.name) text = `听起来像 ${j.heard}，这里要弹 ${inst.label(e)}`
+    if (j.also >= 0) text = t('多碰到 {0} 了', inst.names[j.also])
+    else if (j.heard && j.heard !== e.name) text = t('听起来像 {0}，这里要弹 {1}', j.heard, inst.label(e))
     else {
       const slip = j.strings.map((s, i) => inst.slip(e, i, s)).findLast(Boolean)
       if (slip) [text, tip] = slip
     }
     if (!text) {
       const dull = inst.names.filter((_, i) => j.strings[i].state === 'weak')
-      text = dull.length ? `${dull.join('和 ')}没响出来` : '再试一次'
-      tip = '慢一点，一个一个弹着听，哪个闷就调整哪根手指'
+      text = dull.length ? t('{0}没响出来', dull.map(n => t(n)).join(t('和 '))) : t('再试一次')
+      tip = t('慢一点，一个一个弹着听，哪个闷就调整哪根手指')
     }
-    if (this.tries >= 3) tip = '点「听一下」对照正确的声音，或者一个音一个音慢慢弹'
+    if (this.tries >= 3) tip = t('点「听一下」对照正确的声音，或者一个音一个音慢慢弹')
     this.say(text, tip, 'bad')
   }
 
@@ -161,7 +163,7 @@ export class Session {
       for (let i = 0; i < this.idx; i++) // 声音要弹完 0.3 秒左右（低音乐器 0.5 秒）才判得出来，过了这段还没有就算漏掉
         if (!this.marks[i] && this.b - song.events[i].b > 0.45 + (0.18 + this.inst.window / 12000) * pace) {
           this.marks[i] = 'miss'
-          this.say('漏了一下，没关系，接着来', '跟不上就把速度调慢', 'soso')
+          this.say(t('漏了一下，没关系，接着来'), t('跟不上就把速度调慢'), 'soso')
         }
     } else if (this.idx < n) this.b += (song.events[this.idx].b - this.b) * (1 - Math.exp(-dt * 9))
     if (!this.over && (follow ? this.b > song.events[n - 1].b + 1.8 : this.idx >= n)) {
@@ -180,10 +182,10 @@ export class Session {
     const pair = swap.split(' → ') as [string, string]
     return {
       score, chords: this.chords, part: has('skip') > 0,
-      advice: times >= 2 ? `${slip} 有 ${times} 次没按好。单独弹它，听清楚了再连起来。`
-        : sec > 2.5 ? `${swap} 换得最慢，用了 ${sec.toFixed(1)} 秒。先不出声，只练${this.inst.keyed ? '眼睛和手找到下一个键' : '手指来回放'}。`
-        : score >= 90 ? (this.follow ? '很稳，把速度再调快一点试试。' : '很稳。试试「跟节奏」，或者把速度调快一点。')
-        : '再来一遍，这次只求每个音都响清楚，慢没关系。',
+      advice: times >= 2 ? t('{0} 有 {1} 次没按好。单独弹它，听清楚了再连起来。', slip, times)
+        : sec > 2.5 ? t(this.inst.keyed ? '{0} 换得最慢，用了 {1} 秒。先不出声，只练眼睛和手找到下一个键。' : '{0} 换得最慢，用了 {1} 秒。先不出声，只练手指来回放。', swap, sec.toFixed(1))
+        : score >= 90 ? t(this.follow ? '很稳，把速度再调快一点试试。' : '很稳。试试「跟节奏」，或者把速度调快一点。')
+        : t('再来一遍，这次只求每个音都响清楚，慢没关系。'),
       drill: swap && pair.every(c => this.inst.find(c)) ? pair : null, // 单音没法单独练来回换
     }
   }

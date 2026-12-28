@@ -1,6 +1,7 @@
+import { t } from './i18n'
 import type { Instrument } from './instruments'
 import type { Song } from './sheet'
-import { TOO_OLD, WEB } from './store'
+import { tooOld, WEB } from './store'
 
 let ctx: AudioContext | undefined
 let ready: Promise<void> | undefined
@@ -8,14 +9,14 @@ const audio = () => (ctx ??= new AudioContext())
 
 /** 打开麦克风，声音一段一段交给 onData。返回关掉它的函数；打不开就抛出能直接给人看的话 */
 export async function listen(onData: (x: Float32Array, rate: number) => void): Promise<() => void> {
-  if (!navigator.mediaDevices) throw new Error(`用不了麦克风。${TOO_OLD}再试`)
+  if (!navigator.mediaDevices) throw new Error(t('用不了麦克风。{0}，再试一次', tooOld()))
   let stream: MediaStream
   try {
     // 手机默认会做通话降噪，会把琴声当噪声削掉，三样都要关
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } })
   } catch (e) {
     const name = (e as Error).name
-    throw new Error(name === 'NotAllowedError' ? `没有麦克风权限。${WEB ? '点地址栏旁边的图标，允许麦克风，再刷新页面' : '到手机的 设置 › 应用 › 乐器陪练 › 权限，允许麦克风，再重新点开'}` : name === 'NotFoundError' ? '没有找到麦克风' : '麦克风打不开，可能正被别的应用占着')
+    throw new Error(name === 'NotAllowedError' ? t(WEB ? '没有麦克风权限。点地址栏旁边的图标，允许麦克风，再刷新页面' : '没有麦克风权限。到手机的 设置 › 应用 › 乐器陪练 › 权限，允许麦克风，再重新点开') : t(name === 'NotFoundError' ? '没有找到麦克风' : '麦克风打不开，可能正被别的应用占着'))
   }
   const ctx = audio()
   await (ready ??= ctx.audioWorklet.addModule(import.meta.env.BASE_URL + 'tap.js'))
@@ -111,7 +112,7 @@ export function playSong(inst: Instrument, song: Song, from: number, speed: numb
   }, () => {
     if (dead) return
     stop()
-    done(WEB ? '琴声没下载下来，看看网络再试' : '琴声读不出来，重新打开应用再试')
+    done(t(WEB ? '琴声没下载下来，看看网络再试' : '琴声读不出来，重新打开应用再试'))
   })
   return { at, stop }
 }

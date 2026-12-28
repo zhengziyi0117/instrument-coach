@@ -1,14 +1,16 @@
 import { Midi } from '@tonejs/midi'
 import { ROOT, assign, named, simple, spell, up } from './chords'
-import type { Ev, Instrument } from './instruments'
+import { t } from './i18n'
+import type { Ev, Instrument, Lesson } from './instruments'
 import { range } from './chords'
 
 // 谱子：内置课程，以及把别人给的谱子读进来，变成手上这件乐器的弹法。时间单位是拍。
 export type Word = { b: number; text: string }
 export type Song = { title: string; bpm: number; meter: number; end: number; events: Ev[]; words: Word[]; notes: string[] }
-/** 从 MIDI 里取出来的旋律，和乐器无关 */
-export type Tune = { title: string; bpm: number; meter: number; notes: [number, number][]; say: string[] }
 type Hit = [number, string] // [第几拍, 和弦名]
+/** 和乐器无关的一首歌：MIDI 里取出来的只有旋律，老歌库里的还有和弦、歌词 */
+export type Tune = { title: string; bpm: number; meter: number; notes: Hit2[]; say: string[]; chords?: Hit[]; words?: Word[]; end?: number }
+type Hit2 = [number, number] // [第几拍, 音高]
 
 const GUITAR = [64, 59, 55, 50, 45, 40] // 六根空弦的音高，从六线谱最上面一行往下
 /** 认得的文字线谱：从上到下的弦名 → 空弦音高 */
@@ -20,7 +22,7 @@ const snap = (x: number) => Math.round(x * 4) / 4
 const blank = (title: string, bpm: number, meter: number): Song => ({ title, bpm, meter, end: 0, events: [], words: [], notes: [] })
 /** 逐项比大小：a 排在 b 后面返回正数 */
 const cmp = (a: number[], b: number[]) => a.map((x, i) => x - b[i]).find(d => d !== 0) ?? 0
-const cannot = (x: Instrument, name: string) => `${x.title}弹不了 ${name}，已跳过`
+const cannot = (x: Instrument, name: string) => t('{0}弹不了 {1}，已跳过', x.title, name)
 const add = (list: string[], s: string) => { if (!list.includes(s)) list.push(s) }
 
 // ---------- 内置课程 ----------
@@ -28,24 +30,35 @@ const add = (list: string[], s: string) => { if (!list.includes(s)) list.push(s)
 
 const midi = (s: string) => ROOT[s[0]] + (s.split('#').length - 1) - (s.split('b').length - 1) + 12 * (+s.at(-1)! + 1)
 
-export function lesson(x: Instrument, i: number): Song {
-  const src = x.lessons[i]
-  const out = blank(src.title, src.bpm, src.meter)
-  const spans: Hit[] = []
+/** 把上面的记法读出来 */
+export function read(src: Pick<Lesson, 'title' | 'bpm' | 'meter' | 'text'>): Tune & { chords: Hit[]; words: Word[]; end: number } {
+  const out = { title: src.title, bpm: src.bpm, meter: src.meter, notes: [] as Hit2[], say: [], chords: [] as Hit[], words: [] as Word[], end: 0 }
   let b = 0
   for (const tok of src.text.split(' ').filter(Boolean)) {
     if (tok[0] === '[') {
-      spans.push([b, tok.slice(1, -1)])
+      out.chords.push([b, tok.slice(1, -1)])
       continue
     }
     const [head, d] = tok.split('/')
     const [note, word] = head.split('=')
     if (word) out.words.push({ b, text: word })
-    if (src.melody && note !== '_') out.events.push(x.single(b, midi(note)))
-    b += d ? +d : 1
+    if (note !== '_') out.notes.push([b, midi(note)])
+    b = Math.round((b + (d ? +d : 1)) * 1000) / 1000 // 三连音加起来别差一丝，不然小节会数错
   }
-  out.end = Math.ceil(b)
-  if (!src.melody) strums(x, out, spans)
+  out.end = Math.ceil(b - 0.01)
+  const sung = t(out.words.map(w => w.text).join('')).split(' ') // 别的语言的词，一个音节对一个字
+  const each = out.words.map(w => t(w.text)) // 没有整首的译词，就一个一个换，比如数拍子的一二三四
+  const other = sung.length === each.length ? sung : each.every((s, i) => s !== out.words[i].text) ? each : null
+  if (other) out.words.forEach((w, i) => { w.text = other[i] })
+  return out
+}
+
+export function lesson(x: Instrument, i: number): Song {
+  const src = x.lessons[i]
+  const { chords, notes, words, end } = read(src)
+  const out = { ...blank(src.title, src.bpm, src.meter), words, end }
+  if (src.melody) out.events = notes.map(([b, p]) => x.single(b, p))
+  else strums(x, out, chords)
   return out
 }
 
@@ -83,11 +96,11 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
           tab.reverse()
           kind = 'AECG'
         }
-        if (!TABS[kind]) out.notes.push(`第 ${no} 行附近的线谱，定弦 ${kind} 不认识，已跳过`)
+        if (!TABS[kind]) out.notes.push(t('第 {0} 行附近的线谱，定弦 {1} 不认识，已跳过', no, kind))
         else {
           starts = []
           b = addTab(x, out, tab, b, tune, hits, kind, starts)
-          if (kind !== x.tab) add(out.notes, `${{ AECG: '尤克里里谱', EBGDAE: '吉他谱', GDAE: '贝斯谱' }[kind]}：和弦照弹，其余每下只留最高的音`)
+          if (kind !== x.tab) add(out.notes, t('{0}：和弦照弹，其余每下只留最高的音', { AECG: '尤克里里谱', EBGDAE: '吉他谱', GDAE: '贝斯谱' }[kind]!))
         }
         tab = []
         pending = '' // 写在谱子上面的和弦名，谱子里已经有了
@@ -95,7 +108,7 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
       return
     }
     if (tab.length) {
-      out.notes.push(`第 ${no} 行附近的四线谱或六线谱缺了几行，已跳过`)
+      out.notes.push(t('第 {0} 行附近的四线谱或六线谱缺了几行，已跳过', no))
       tab = []
     }
     if (starts.length && line.trim()) {
@@ -127,21 +140,12 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
   const asked = easy
   easy ||= hits.some(h => !x.find(h[1])) // 有弹不了的，只好换调
   if (spans.length && (out.events.length || tune.size || hits.length)) {
-    if (easy) out.notes.unshift('和弦和线谱混在一起，没有换调')
+    if (easy) out.notes.unshift(t('和弦和线谱混在一起，没有换调'))
     easy = false
-  } else if (spans.length) {
-    const n = easiest(x, spans)
-    easy ||= spans.some(p => !x.find(p[1]))
-    const to = spans.map(([at, c]): Hit => [at, up(c, n)])
-    if (n && easy) {
-      spans = to
-      out.notes.unshift(`整体${n > 0 ? '升' : '降'}了 ${Math.abs(n)} 个半音。要跟原唱一起弹，就别换调`)
-    } else if (n) out.notes.unshift('嫌难按？打开「换好按的调」变成 ' + [...new Set(to.map(p => p[1]))].slice(0, 6).join(' '))
-    else if (asked) out.notes.unshift('这个调已经够好按了，没有换')
-  }
+  } else if (spans.length) spans = suit(x, out, spans, asked)
   strums(x, out, spans)
   const moved = tune.size ? place(x, out, tune, easy, hits) : easy ? easiest(x, hits) : 0
-  if (moved % 12 && !tune.size) out.notes.push('换了调，要跟原曲一起弹就别换')
+  if (moved % 12 && !tune.size) out.notes.push(t('换了调，要跟原曲一起弹就别换'))
   for (const [at, was] of hits) {
     const name = moved % 12 ? up(was, moved) : was
     const c = x.find(name)
@@ -149,8 +153,21 @@ export function fromText(x: Instrument, text: string, per = 4, easy = false): So
     else add(out.notes, cannot(x, name))
   }
   out.events.sort((p, q) => p.b - q.b)
-  if (!out.events.length) out.notes.unshift('没有找到和弦、线谱或简谱')
+  if (!out.events.length) out.notes.unshift(t('没有找到和弦、线谱或简谱'))
   return out
+}
+
+/** 一串和弦要不要换个好按的调。没开 easy 时只提一句，除非有弹不了的 */
+function suit(x: Instrument, out: Song, spans: Hit[], easy: boolean): Hit[] {
+  const n = easiest(x, spans)
+  const to = spans.map(([at, c]): Hit => [at, up(c, n)])
+  if (n && (easy || spans.some(p => !x.find(p[1])))) {
+    out.notes.unshift(t(n > 0 ? '整体升了 {0} 个半音。要跟原唱一起弹，就别换调' : '整体降了 {0} 个半音。要跟原唱一起弹，就别换调', Math.abs(n)))
+    return to
+  }
+  if (n) out.notes.unshift(t('嫌难按？打开「换好按的调」变成 {0}', [...new Set(to.map(p => p[1]))].slice(0, 6).join(' ')))
+  else if (easy) out.notes.unshift(t('这个调已经够好按了，没有换'))
+  return spans
 }
 
 /** 升降几个半音最好按。省不了两成力气就不动 */
@@ -196,9 +213,9 @@ function place(x: Instrument, out: Song, tune: Map<number, number>, easy: boolea
     }
     out.events.push(x.single(b, p))
   }
-  if (shift % 12) out.notes.push('换了调，要跟原曲一起弹就别换')
-  else if (easy) out.notes.push('这个调已经够好按了，没有换')
-  if (folded) out.notes.push(`有 ${folded} 个音${x.title}弹不出来，换成了最近的`)
+  if (shift % 12) out.notes.push(t('换了调，要跟原曲一起弹就别换'))
+  else if (easy) out.notes.push(t('这个调已经够好按了，没有换'))
+  if (folded) out.notes.push(t('有 {0} 个音{1}弹不出来，换成了最近的', folded, x.title))
   return shift
 }
 
@@ -245,8 +262,8 @@ function addLine(out: Song, spans: Hit[], line: string, b: number, per: number, 
     const name = piece.trim()
     chord = simple(name)
     if (!chord) {
-      if (name && name.length < 8 && name[0] in ROOT) out.notes.push(`第 ${no} 行的和弦「${name}」不认识，已跳过`)
-    } else if (chord !== name) add(out.notes, `${name} 按 ${chord} 弹`)
+      if (name && name.length < 8 && name[0] in ROOT) out.notes.push(t('第 {0} 行的和弦「{1}」不认识，已跳过', no, name))
+    } else if (chord !== name) add(out.notes, t('{0} 按 {1} 弹', name, chord))
   }
   for (const [own, words] of parts) {
     const units = syllables(words)
@@ -356,7 +373,7 @@ function addJianpu(out: Song, lines: string[], tune: Map<number, number>, fixed:
     if (key) {
       const to = spell(key[0] in ROOT ? key : key[1] + key[0])![0]
       if (!fixed) one = 60 + to
-      else if (to) out.notes.push(`原曲是 ${key} 调，琴是 C 调，跟着原曲弹会对不上`)
+      else if (to) out.notes.push(t('原曲是 {0} 调，琴是 C 调，跟着原曲弹会对不上', key))
       const beat = /\b([2-6])\/[48]/.exec(line)
       const pace = /(?:=|bpm|速度)\s*[:：=]?\s*(\d{2,3})/i.exec(line)
       if (beat) out.meter = +beat[1]
@@ -401,10 +418,10 @@ export function readMidi(data: Uint8Array, title = 'MIDI'): Tune {
   try {
     file = new Midi(data)
   } catch {
-    throw new Error('这个 MIDI 文件读不了，可能是坏的')
+    throw new Error(t('这个 MIDI 文件读不了，可能是坏的'))
   }
   const tracks = file.tracks.filter(t => t.notes.length && t.channel !== 9) // 9 通道是鼓
-  if (!tracks.length) throw new Error('这个 MIDI 里没有音符')
+  if (!tracks.length) throw new Error(t('这个 MIDI 里没有音符'))
   const score = (t: (typeof tracks)[0]) => { // 音多、偏高、少和弦的，多半是主旋律
     const at = new Set(t.notes.map(n => n.ticks)).size
     return Math.min(at, 200) * 0.2 + (t.notes.reduce((s, n) => s + n.midi, 0) / t.notes.length) * 0.6 + (25 * at) / t.notes.length
@@ -419,14 +436,31 @@ export function readMidi(data: Uint8Array, title = 'MIDI'): Tune {
     title, meter,
     bpm: clamp(file.header.tempos[0]?.bpm ?? 90, 30, 240),
     notes: [...tune].sort((a, b) => a[0] - b[0]),
-    say: tracks.length > 1 ? [`有 ${tracks.length} 个声部，选了最像主旋律的一个`] : [],
+    say: tracks.length > 1 ? [t('有 {0} 个声部，选了最像主旋律的一个', tracks.length)] : [],
   }
 }
 
-export function fromTune(x: Instrument, t: Tune, easy = false): Song {
-  const out = blank(t.title, t.bpm, t.meter)
-  out.notes.push(...t.say)
-  place(x, out, new Map(t.notes), easy)
-  out.end = Math.ceil(out.events.at(-1)!.b + 1)
+/** 有和弦的歌默认弹和弦，刻着简谱的琴默认弹旋律 */
+export const solos = (x: Instrument, tune: Tune) => !tune.chords || x.tones.includes('1')
+
+export function fromTune(x: Instrument, tune: Tune, easy = false, solo = solos(x, tune)): Song {
+  const out = blank(tune.title, tune.bpm, tune.meter)
+  out.notes.push(...tune.say)
+  out.words = tune.words ?? []
+  out.end = tune.end ?? Math.ceil(tune.notes.at(-1)![0] + 1)
+  if (solo || !tune.chords) place(x, out, new Map(tune.notes), easy)
+  else strums(x, out, suit(x, out, tune.chords, easy))
   return out
+}
+
+/** 老歌库里的歌写成人看得懂的样子：[C]歌词，四小节一行 */
+export function show(tune: Tune): string {
+  const parts = [...(tune.chords ?? []).map(([b, c]) => [b, `[${c}]`] as const), ...(tune.words ?? []).map(w => [w.b + 0.001, w.text] as const)].sort((p, q) => p[0] - q[0])
+  let row = 0
+  return parts.map(([b, s], i) => {
+    const now = Math.floor(b / tune.meter / 4)
+    const brk = now > row && i ? '\n' : ''
+    row = now
+    return brk + s + (s[0] === '[' || s.endsWith('-') || /[\u4e00-\u9fff]$/.test(s) ? '' : ' ')
+  }).join('')
 }

@@ -5,6 +5,7 @@ import { listen, playSong, strum, tick, type Tape } from './audio'
 import { range } from './chords'
 import { Diagram, HUE } from './Diagram'
 import { Ear } from './ear'
+import { t } from './i18n'
 import type { Instrument } from './instruments'
 import { Session, type Result } from './session'
 import type { Song } from './sheet'
@@ -16,9 +17,9 @@ const HIT = 84 // 判定线 x
 const TONE = { plain: '', good: 'text-green-700 dark:text-green-400', soso: 'text-amber-700 dark:text-amber-400', bad: 'text-red-600 dark:text-red-400' }
 const MARK: Record<string, string> = { good: '#2fae55', fixed: '#2fae55', early: '#f08c00', late: '#f08c00', wrong: '#ff3b30', miss: '#8e8e93' }
 
-type Props = { song: Song; inst: Instrument; onBack: () => void; onDrill: (d: [string, string]) => void; onDone: (score: number, follow: boolean) => void }
+type Props = { title: string; song: Song; inst: Instrument; onBack: () => void; onDrill: (d: [string, string]) => void; onDone: (score: number, follow: boolean) => void }
 
-export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
+export function Practice({ title, song, inst, onBack, onDrill, onDone }: Props) {
   const [follow, setFollow] = useSaved('follow', false)
   const [speed, setSpeed] = useSaved('speed', 80)
   const [round, again] = useReducer((n: number) => n + 1, 0)
@@ -171,9 +172,9 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
   const next = seen ? song.events.slice(look).find(x => String(x.frets) !== String(e.frets)) : s.next
   const spot = Math.min(n - 1, seen ? look : s.idx)
   const rest = n - spot
-  const note = playing ? { text: '正在放给你听', tip: '拖谱子可以换地方。点停，就从那里开始弹', tone: 'plain' as const }
-    : seen ? { text: '从这里开始', tip: inst.how(e), tone: 'plain' as const }
-    : lost ? { text: '放不出来', tip: lost, tone: 'bad' as const } : oops ? { text: '听不到你弹', tip: oops, tone: 'bad' as const } : deaf ? { text: '没收到麦克风的声音', tip: '看看是不是别的应用在用麦克风，或者手机关了麦克风开关', tone: 'bad' as const } : s.note
+  const note = playing ? { text: t('正在放给你听'), tip: t('拖谱子可以换地方。点停，就从那里开始弹'), tone: 'plain' as const }
+    : seen ? { text: t('从这里开始'), tip: inst.how(e), tone: 'plain' as const }
+    : lost ? { text: t('放不出来'), tip: lost, tone: 'bad' as const } : oops ? { text: t('听不到你弹'), tip: oops, tone: 'bad' as const } : deaf ? { text: t('没收到麦克风的声音'), tip: t('看看是不是别的应用在用麦克风，或者手机关了麦克风开关'), tone: 'bad' as const } : s.note
   const restart = () => {
     halt()
     setPlaying(false)
@@ -194,8 +195,8 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
   const hands = [...new Set(song.events.flatMap(x => x.fingers))].filter(Boolean).sort()
   return (
     <Page colors={{ bgIos: 'bg-transparent' }} className="flex flex-col overflow-hidden pb-safe-3">
-      <Navbar className="tight:!pt-1" title={<span className="block max-w-[58vw] truncate">{song.title}</span>} left={<NavbarBackLink onClick={onBack} />}
-        right={<button aria-label="重来" onClick={restart} className="grid size-11 place-items-center"><RotateCcw className="size-5" /></button>} />
+      <Navbar className="tight:!pt-1" title={<span className="block max-w-[58vw] truncate">{title}</span>} left={<NavbarBackLink onClick={onBack} />}
+        right={<button aria-label={t('重来')} onClick={restart} className="grid size-11 place-items-center"><RotateCcw className="size-5" /></button>} />
       <div className="play mx-auto min-h-0 w-full max-w-[100rem] flex-1 pr-safe pl-safe">
       <div className="cursor-grab touch-none [grid-area:lane] active:cursor-grabbing"
         onPointerDown={x => {
@@ -216,24 +217,24 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
         <Lane inner={lane} song={song} inst={inst} marks={s.marks.join()} idx={seen ? look : follow ? -1 : s.idx} count={!seen && s.ready} />
       </div>
       <div className="flex items-center gap-3 px-4 pt-3 [grid-area:bar] tight:pt-2 tall:px-6 tall:pt-5">
-        <Button tonal rounded inline disabled={s.over} className="shrink-0 !px-4" onClick={toggle}>{playing ? <Square className="me-1.5 size-4 fill-current" /> : <Play className="me-1.5 size-4 fill-current" />}{playing ? '停' : '试听'}</Button>
-        <Range aria-label="从哪里开始" className="flex-1" min={0} max={Math.max(1, n - 1)} step={1} value={spot} onChange={(x: React.ChangeEvent<HTMLInputElement>) => grab(song.events[Math.min(n - 1, +x.target.value)].b)} />
-        <span className="shrink-0 text-[13px] tabular-nums opacity-60">{Math.floor(song.events[spot].b / song.meter) + 1}/{Math.ceil(song.end / song.meter)} 小节</span>
+        <Button tonal rounded inline disabled={s.over} className="shrink-0 !px-4" onClick={toggle}>{playing ? <Square className="me-1.5 size-4 fill-current" /> : <Play className="me-1.5 size-4 fill-current" />}{t(playing ? '停' : '试听')}</Button>
+        <Range aria-label={t('从哪里开始')} className="flex-1" min={0} max={Math.max(1, n - 1)} step={1} value={spot} onChange={(x: React.ChangeEvent<HTMLInputElement>) => grab(song.events[Math.min(n - 1, +x.target.value)].b)} />
+        <span className="shrink-0 text-[13px] tabular-nums opacity-60">{t('{0}/{1} 小节', Math.floor(song.events[spot].b / song.meter) + 1, Math.ceil(song.end / song.meter))}</span>
       </div>
       <div className="flex items-baseline justify-between self-end px-5 pt-3 [grid-area:head] tight:pt-0 tall:px-6 tall:pb-3">
-        <p className="text-4xl font-bold tight:text-2xl tall:text-5xl">{inst.label(e)}</p>
-        <p className="opacity-60">{next ? `接下来 ${inst.label(next)}` : rest > 1 ? `还有 ${rest} 下` : '最后一下'}</p>
+        <p className="text-4xl font-bold first-letter:uppercase tight:text-2xl tall:text-5xl">{inst.label(e)}</p>
+        <p className="opacity-60">{next ? t('接下来 {0}', inst.label(next)) : rest > 1 ? t('还有 {0} 下', rest) : t('最后一下')}</p>
       </div>
       <div className="flex min-h-0 flex-col [grid-area:fret] tall:py-4">
       <div className="min-h-0 flex-1 px-5 py-2"><Diagram inst={inst} e={e} song={song} lamps={seen ? [] : s.lamps} /></div>
       {hands.length > 1 && <p className="flex justify-center gap-4 pb-2 text-[13px] tight:hidden tall:text-[15px]">{hands.map(f => (
-        <span key={f} className="flex items-center gap-1.5"><i className="grid size-4.5 place-items-center rounded-full text-[11px] font-bold text-white not-italic" style={{ background: HUE[f] }}>{f}</i>{inst.fingers[f]}</span>
+        <span key={f} className="flex items-center gap-1.5"><i className="grid size-4.5 place-items-center rounded-full text-[11px] font-bold text-white not-italic" style={{ background: HUE[f] }}>{f}</i>{t(inst.fingers[f]).replace(' finger', '')}</span>
       ))}</p>}
       </div>
       <Glass highlight={false} className="mx-4 min-h-24 rounded-3xl px-5 py-3 [grid-area:note] tight:!touch-pan-y tight:min-h-0 tight:overflow-y-auto tight:py-1.5 tall:min-h-32 tall:py-5">
         <div aria-live="polite">
-          <p className={`text-lg leading-snug font-semibold tight:text-base tall:text-2xl ${TONE[note.tone]}`}>{note.text}</p>
-          {note.tip && <p className="pt-0.5 text-[15px] leading-snug opacity-75 tight:pt-0 tight:text-[13px] tall:pt-1.5 tall:text-lg">{note.tip}</p>}
+          <p className={`text-lg leading-snug first-letter:uppercase font-semibold tight:text-base tall:text-2xl ${TONE[note.tone]}`}>{note.text}</p>
+          {note.tip && <p className="pt-0.5 text-[15px] first-letter:uppercase leading-snug opacity-75 tight:pt-0 tight:text-[13px] tall:pt-1.5 tall:text-lg">{note.tip}</p>}
         </div>
       </Glass>
       <div className="[grid-area:foot] tight:flex tight:items-center tight:pt-2">
@@ -243,16 +244,16 @@ export function Practice({ song, inst, onBack, onDrill, onDone }: Props) {
       </div>
       <div className="flex items-center gap-3 px-4 pt-3 tight:flex-1 tight:pt-0">
         <Segmented strong rounded className="flex-1">
-          <SegmentedButton active={!follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(false)}>等我弹对</SegmentedButton>
-          <SegmentedButton active={follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(true)}>跟节奏</SegmentedButton>
+          <SegmentedButton active={!follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(false)}>{t('等我弹对')}</SegmentedButton>
+          <SegmentedButton active={follow} className="!px-1 whitespace-nowrap" onClick={() => setFollow(true)}>{t('跟节奏')}</SegmentedButton>
         </Segmented>
         {follow || playing ? <Stepper rounded value={`${speed}%` as never} onMinus={() => faster(-10)} onPlus={() => faster(10)} />
-          : <Button tonal rounded inline onClick={hear}><Volume2 className="me-1.5 size-5" />听一下</Button>}
+          : <Button tonal rounded inline onClick={hear}><Volume2 className="me-1.5 size-5" />{t('听一下')}</Button>}
       </div>
       </div>
       </div>
       <Sheet opened={!!result} className="mx-auto w-full max-w-lg pb-safe-4 short:max-w-3xl" onBackdropClick={restart}>
-        {result && <Score r={result} title={song.title} onAgain={restart} onBack={onBack} onDrill={onDrill} />}
+        {result && <Score r={result} title={title} onAgain={restart} onBack={onBack} onDrill={onDrill} />}
       </Sheet>
     </Page>
   )
@@ -264,23 +265,23 @@ function Score({ r, title, onAgain, onBack, onDrill }: { r: Result; title: strin
     <div className="max-h-[92dvh] overflow-y-auto px-6 pt-6 short:grid short:grid-cols-2 short:gap-8 short:pt-4">
       <div>
       <p className="opacity-65">{title}</p>
-      <p className="text-7xl font-bold">{r.score}<span className="ms-1 text-2xl">分</span></p>
+      <p className="text-7xl font-bold">{r.score}<span className="ms-1 text-2xl">{t('分')}</span></p>
       <div className="space-y-2.5 py-4">
         {rows.map(([name, [good, all]]) => (
           <div key={name} className="flex items-center gap-3">
             <span className="w-20 truncate font-semibold">{name}</span>
             <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full" style={{ width: `${(good / all) * 100}%`, background: good / all > 0.8 ? MARK.good : MARK.wrong }} /></div>
-            <span className="text-sm opacity-65">{all} 下对 {good} 下</span>
+            <span className="text-sm opacity-65">{t('{0} 下对 {1} 下', all, good)}</span>
           </div>
         ))}
       </div>
       </div>
       <div>
-      <p className="pb-5 leading-relaxed">{r.advice}{r.part && <span className="block pt-1 opacity-65">这次是从中间开始的，不记进练习记录。</span>}</p>
-      <Button large rounded onClick={onAgain}>再来一遍</Button>
+      <p className="pb-5 leading-relaxed">{r.advice}{r.part && <span className="block pt-1 opacity-65">{t('这次是从中间开始的，不记进练习记录。')}</span>}</p>
+      <Button large rounded onClick={onAgain}>{t('再来一遍')}</Button>
       <div className="flex gap-3 pt-3">
-        {r.drill && <Button large rounded tonal onClick={() => onDrill(r.drill!)}>只练 {r.drill.join(' ⇄ ')}</Button>}
-        <Button large rounded tonal onClick={onBack}>选别的</Button>
+        {r.drill && <Button large rounded tonal onClick={() => onDrill(r.drill!)}>{t('只练 {0}', r.drill.join(' ⇄ '))}</Button>}
+        <Button large rounded tonal onClick={onBack}>{t('选别的')}</Button>
       </div>
       </div>
     </div>
@@ -339,7 +340,7 @@ const Lane = memo(function Lane({ inner, song, inst, marks, idx, count }: { inne
           {song.words.map((w, i) => <text key={i} x={w.b * px} y={148} textAnchor="middle" fontSize={17} fill="currentColor">{w.text}</text>)}
         </g>
       </svg>
-      {count && <p className="absolute top-1/3 -translate-x-1/2 rounded-full bg-white/85 px-4 py-0.5 text-xl font-semibold text-black/60 dark:bg-black/70 dark:text-white/70" style={{ left: HIT + px * 1.6 }}>预备…</p>}
+      {count && <p className="absolute top-1/3 -translate-x-1/2 rounded-full bg-white/85 px-4 py-0.5 text-xl font-semibold text-black/60 dark:bg-black/70 dark:text-white/70" style={{ left: HIT + px * 1.6 }}>{t('预备…')}</p>}
     </div>
   )
 })

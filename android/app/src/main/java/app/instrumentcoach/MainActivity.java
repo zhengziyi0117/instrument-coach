@@ -11,6 +11,7 @@ import java.io.File;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(Bars.class);
         super.onCreate(savedInstanceState);
         if (getResources().getConfiguration().smallestScreenWidthDp >= 600) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); // 手机锁竖屏，平板可以横过来
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // 练琴时手不碰屏幕，别熄屏

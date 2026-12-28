@@ -1,6 +1,7 @@
 import FFT from 'fft.js'
 import { PitchDetector } from 'pitchy'
 import { range } from './chords'
+import { t } from './i18n'
 import type { Instrument, Mark } from './instruments'
 
 // 耳朵：听出什么时候拨了弦、每根弦是不是该有的音。喂声音用 feed()，拨弦后约 0.2 秒回调 onHit。
@@ -405,7 +406,7 @@ export class Ear {
         let s = 0
         for (const [p, a] of pk) if (p <= Math.max(...inst.open) + (inst.keyed ? 0 : 7)) s += want.includes(p) ? Math.min(a, 0.6) : over(p, want) ? 0 : -Math.min(a, 0.6)
         for (const p of want) if ((pk.get(p) ?? 0) < (inst.legato ? 0.12 : 0.05)) s -= 0.3
-        if (s > top) [top, best] = [s, (up < 0 ? '低八度的 ' : up ? '高八度的 ' : '') + name]
+        if (s > top) [top, best] = [s, up ? t(up < 0 ? '低八度的 {0}' : '高八度的 {0}', name) : name]
       }
     }
     return best
