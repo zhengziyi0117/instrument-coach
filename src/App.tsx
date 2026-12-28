@@ -1,14 +1,14 @@
 import { App as Phone } from '@capacitor/app'
 import { App as Konsta, Glass, Icon, Page, Tabbar, TabbarLink, ToolbarPane } from 'konsta/react'
 import { AudioLines, History, Library, Music2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Find } from './Find'
 import { HistoryTab, Import, Lessons, Songs } from './Home'
 import { guess, lang, setLang, t, type Lang } from './i18n'
 import { BAND, type Instrument, type Kind } from './instruments'
 import { Practice } from './Practice'
 import { fromText, fromTune, lesson, type Song, type Tune } from './sheet'
-import { titled, useSaved, type Log, type Saved, type Src } from './store'
+import { fill, titled, useSaved, type Log, type Saved, type Src } from './store'
 import { Tuner } from './Tuner'
 
 type View = { page: 'home' } | { page: 'find' } | { page: 'import'; tune?: Tune } | { page: 'play'; src: Src }
@@ -27,13 +27,29 @@ export function App() {
   const [tab, setTab] = useState(0)
   const [view, setView] = useState<View>({ page: 'home' })
   const inst = BAND[kind] ?? BAND.ukulele
+  const [full, setFull] = useState(false) // 练习页全屏
+  const wide = useRef(false)
+  wide.current = full
+  useEffect(() => {
+    if (!full) return
+    fill(true)
+    const out = () => { if (!document.fullscreenElement) setFull(false) } // 按了 Esc 或者系统的返回
+    document.addEventListener('fullscreenchange', out)
+    return () => {
+      document.removeEventListener('fullscreenchange', out)
+      fill(false)
+    }
+  }, [full])
 
-  // 手机的返回键退回上一页，已经在首页就退出
+  // 手机的返回键先退出全屏，再退回上一页，已经在首页就退出
   useEffect(() => {
     history.replaceState(null, '')
-    const back = (e: PopStateEvent) => setView(e.state ?? { page: 'home' })
+    const back = (e: PopStateEvent) => {
+      setFull(false)
+      setView(e.state ?? { page: 'home' })
+    }
     addEventListener('popstate', back)
-    const key = Phone.addListener('backButton', () => (history.state ? history.back() : Phone.exitApp()))
+    const key = Phone.addListener('backButton', () => (wide.current ? setFull(false) : history.state ? history.back() : Phone.exitApp()))
     return () => {
       removeEventListener('popstate', back)
       key.then(k => k.remove())
@@ -59,7 +75,7 @@ export function App() {
     <Konsta theme="ios" safeAreas>
       {view.page === 'play' && song ? (
         <Practice
-          key={JSON.stringify(view.src)} title={titled(song.title, view.src)} song={song} inst={inst} onBack={() => history.back()} onDrill={drill => play({ drill })}
+          key={JSON.stringify(view.src)} full={full} setFull={setFull} title={titled(song.title, view.src)} song={song} inst={inst} onBack={() => history.back()} onDrill={drill => play({ drill })}
           onDone={(score, follow) => setLogs([{ at: Date.now(), kind, title: song.title, score, follow, src: view.src }, ...logs].slice(0, 500))}
         />
       ) : view.page === 'find' ? (

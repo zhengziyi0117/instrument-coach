@@ -73,7 +73,7 @@ export const EN: Record<string, string> = {
 
   // 练习
   正在放给你听: 'Playing it for you', '拖谱子可以换地方。点停，就从那里开始弹': 'Drag to move around. Tap Stop to start playing from there', 从这里开始: 'Start from here', 放不出来: 'Can’t play it', 听不到你弹: 'Can’t hear you',
-  没收到麦克风的声音: 'No sound from the microphone', '看看是不是别的应用在用麦克风，或者手机关了麦克风开关': 'Another app may be using it, or the microphone is switched off', 重来: 'Restart', 从哪里开始: 'Where to start', '{0}/{1} 小节': 'Bar {0}/{1}',
+  没收到麦克风的声音: 'No sound from the microphone', '看看是不是别的应用在用麦克风，或者手机关了麦克风开关': 'Another app may be using it, or the microphone is switched off', 重来: 'Restart', 全屏: 'Full screen', 退出全屏: 'Exit full screen', 从哪里开始: 'Where to start', '{0}/{1} 小节': 'Bar {0}/{1}',
   '接下来 {0}': 'Next: {0}', '还有 {0} 下': '{0} to go', 最后一下: 'Last one', 等我弹对: 'My pace', 跟节奏: 'In time', 听一下: 'Hear it', 分: 'pts', '{0} 下对 {1} 下': '{1} of {0} right', '这次是从中间开始的，不记进练习记录。': 'You started partway through, so this isn’t saved to History.',
   再来一遍: 'Play again', '只练 {0}': 'Drill {0}', 选别的: 'Something else', '预备…': 'Ready…',
   等圆圈碰到竖线再弹: 'Play when the circle meets the line', '弹对了会自动往下走，不用着急': 'It moves on when you get it right. No rush', '{0} 和弦的 {1}': '{1} in {0}', 对了: 'Yes', 漂亮: 'Lovely', 就是这个声音: 'That’s the sound', 很好: 'Good',

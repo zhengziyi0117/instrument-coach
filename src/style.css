@@ -6,9 +6,17 @@
 }
 
 /* 屏幕怎么分：手机竖着什么都不加；sm 折叠屏和更宽的；lg 平板横着和电脑，有侧边栏。
-   tight 是矮的手机，竖着横着都算，练习页要省着用；short 只是横过来的；tall 是平板和电脑，字和谱子放大；half 是够并排放两栏的 */
-@custom-variant tight { @media (max-height: 44rem) and (max-width: 47.99rem), (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) { @slot; } } /* 有逗号的不能用简写 */
-@custom-variant short (@media (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape));
+   tight 是矮的手机，竖着横着都算，练习页要省着用；short 只是横过来的；tall 是平板和电脑，字和谱子放大；half 是够并排放两栏的。
+   full 是练习页的全屏；手机没能横过来的（苹果的浏览器不让网页转屏），整页用 CSS 转 90 度，也算 tight 和 short */
+@custom-variant full (.full &);
+@custom-variant tight {
+  @media (max-height: 44rem) and (max-width: 47.99rem), (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) { @slot; } /* 有逗号的不能用简写 */
+  @media (orientation: portrait) and (max-width: 47.99rem) and (pointer: coarse) { .full & { @slot; } }
+}
+@custom-variant short {
+  @media (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) { @slot; }
+  @media (orientation: portrait) and (max-width: 47.99rem) and (pointer: coarse) { .full & { @slot; } }
+}
 @custom-variant tall (@media (min-width: 48rem) and (min-height: 40rem));
 @custom-variant half { @media (min-width: 48rem), (max-height: 33.99rem) and (min-width: 35rem) and (orientation: landscape) { @slot; } } /* 有逗号的不能用简写 */
 
@@ -38,6 +46,15 @@ input, textarea { user-select: text; }
 }
 @media (max-height: 33.99rem) and (min-width: 35rem) and (max-width: 63.99rem) and (orientation: landscape) {
   .play { grid: 'fret lane' auto 'fret head' auto 'fret note' minmax(0, 1fr) 'bar foot' auto / minmax(0, 2fr) minmax(0, 3fr); }
+}
+/* 全屏：谱子和琴颈都横跨整屏 */
+.full .play { grid: 'bar bar foot' auto 'lane lane lane' auto 'head note note' auto 'fret fret fret' minmax(0, 1fr) / minmax(8rem, 2fr) minmax(0, 1fr) auto; }
+@media (orientation: portrait) and (max-width: 47.99rem) and (pointer: coarse) {
+  .full {
+    position: fixed; inset: 0 auto auto 0; width: 100dvh; height: 100dvw; transform-origin: 0 0; translate: 100dvw 0; rotate: 90deg;
+    --k-safe-area-left: env(safe-area-inset-top); --k-safe-area-right: env(safe-area-inset-bottom); --k-safe-area-top: env(safe-area-inset-right); --k-safe-area-bottom: env(safe-area-inset-left);
+  }
+  .full input { touch-action: none; transform: rotate(0deg); } /* 不然拖动条拖不动：浏览器以为你在上下划，看到它自己带旋转才认 */
 }
 img { -webkit-user-drag: none; }
 

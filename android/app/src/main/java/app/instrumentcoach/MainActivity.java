@@ -1,6 +1,5 @@
 package app.instrumentcoach;
 
-import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
@@ -13,7 +12,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(Bars.class);
         super.onCreate(savedInstanceState);
-        if (getResources().getConfiguration().smallestScreenWidthDp >= 600) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); // 手机锁竖屏，平板可以横过来
+        Bars.upright(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // 练琴时手不碰屏幕，别熄屏
         getBridge().getWebView().getSettings().setSupportZoom(false);
         getBridge().getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER); // 拉到头不要像网页那样拉伸

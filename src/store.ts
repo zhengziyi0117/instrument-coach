@@ -10,8 +10,14 @@ export const tooOld = () => t(WEB ? '浏览器太旧了，换新版的 Chrome、
 
 declare global { function paint(): void } // 在 index.html 里：照设置上深色或浅色
 /** 安卓的状态栏、导航栏也跟着页面深浅走，见 Bars.java */
+const bars = registerPlugin<{ set: (o: { dark: boolean }) => Promise<void>; full: (o: { on: boolean }) => Promise<void> }>('Bars')
+/** 全屏并且横过来。苹果手机的浏览器两样都不让，由 style.css 把页面转过来 */
+export function fill(on: boolean) {
+  if (!WEB) bars.full({ on })
+  else if (!on) document.fullscreenElement && document.exitFullscreen().catch(() => {})
+  else document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => (screen.orientation as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {})
+}
 if (!WEB) {
-  const bars = registerPlugin<{ set: (o: { dark: boolean }) => Promise<void> }>('Bars')
   addEventListener('paint', e => { bars.set({ dark: (e as CustomEvent<boolean>).detail }) })
   paint()
 }
